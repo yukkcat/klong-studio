@@ -526,11 +526,19 @@
                   <button type="button" class="ka-btn sm" @click="$emit('to-video', liveJob)">
                     <Icon icon="lucide:video" width="12" height="12" />转视频
                   </button>
+                  <button
+                    type="button"
+                    class="ka-btn sm"
+                    style="margin-left: auto"
+                    title="复制原图到剪贴板"
+                    @click="emit('copy-image', { url: liveJob.result.images[0].url, key: liveJob.result.images[0].id || `inspector-${liveJob.id}` })"
+                  >
+                    <Icon icon="lucide:copy" width="12" height="12" />复制
+                  </button>
                   <a
                     :href="downloadUrlFn(liveJob.result.images[0].url)"
                     download
                     class="ka-btn sm primary"
-                    style="margin-left: auto"
                     @click.prevent.stop="emit('download-media', { url: liveJob.result.images[0].url, name: liveJob.result.images[0].output || `agent-image-${liveJob.id}.png` })"
                   >
                     <Icon icon="lucide:download" width="12" height="12" />下载
@@ -609,6 +617,7 @@ const emit = defineEmits<{
   (e: 'preview-image', img: any): void
   (e: 'edit-image', job: Record<string, any>): void
   (e: 'to-video', job: Record<string, any>): void
+  (e: 'copy-image', payload: { url: string; key?: string }): void
   (e: 'download-media', payload: { url: string; name?: string }): void
 }>()
 

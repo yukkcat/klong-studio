@@ -499,11 +499,24 @@
                                 <button type="button" class="ka-btn sm" @click="sendJobToVideo(agentJobsById[jref.id])">
                                   <Icon icon="lucide:video" width="13" height="13" />一键转视频
                                 </button>
+                                <button
+                                  type="button"
+                                  class="ka-btn sm"
+                                  style="margin-left: auto"
+                                  :disabled="isImageCopying(`agent-${jref.id}`)"
+                                  @click="copyMediaImage(agentJobsById[jref.id].result.images[0].url, `agent-${jref.id}`)"
+                                >
+                                  <Icon
+                                    :icon="isImageCopying(`agent-${jref.id}`) ? 'lucide:loader-circle' : (isImageCopied(`agent-${jref.id}`) ? 'lucide:check' : 'lucide:copy')"
+                                    :class="{ spin: isImageCopying(`agent-${jref.id}`) }"
+                                    width="13"
+                                    height="13"
+                                  />{{ isImageCopied(`agent-${jref.id}`) ? '已复制' : '复制图片' }}
+                                </button>
                                 <a
                                   :href="downloadHref(agentJobsById[jref.id].result.images[0].url)"
                                   download
                                   class="ka-btn sm primary"
-                                  style="margin-left: auto"
                                   @click.prevent.stop="downloadMediaFile(agentJobsById[jref.id].result.images[0].url, agentJobsById[jref.id].result.images[0].output || `klong-image-${jref.id}.png`)"
                                 >
                                   <Icon icon="lucide:download" width="13" height="13" />下载原图
@@ -742,6 +755,7 @@
             @preview-image="openGeneratedImage($event)"
             @edit-image="sendJobToImage($event)"
             @to-video="sendJobToVideo($event)"
+            @copy-image="copyMediaImage($event.url, $event.key)"
             @download-media="downloadMediaFile($event.url, $event.name)"
           />
         </section>
@@ -1288,7 +1302,7 @@
                             @click="openCanvasForAsset({ id: slot.image.id, name: `结果 ${slot.image.index}`, url: slot.image.url })"
                           >
                             <Icon icon="lucide:paintbrush" width="13" height="13" />
-                            <span>画布精修</span>
+                            <span>精修</span>
                           </button>
                           <button
                             type="button"
@@ -1309,6 +1323,22 @@
                             <span>转视频</span>
                           </button>
                           <span class="ka-dock-sep" aria-hidden="true"></span>
+                          <button
+                            type="button"
+                            class="ka-dock-btn"
+                            :class="{ 'is-copied': isImageCopied(slot.image.id || slot.image.url) }"
+                            title="复制原图到剪贴板"
+                            :disabled="isImageCopying(slot.image.id || slot.image.url)"
+                            @click="copyMediaImage(slot.image.url, slot.image.id || slot.image.url)"
+                          >
+                            <Icon
+                              :icon="isImageCopying(slot.image.id || slot.image.url) ? 'lucide:loader-circle' : (isImageCopied(slot.image.id || slot.image.url) ? 'lucide:check' : 'lucide:copy')"
+                              :class="{ spin: isImageCopying(slot.image.id || slot.image.url) }"
+                              width="13"
+                              height="13"
+                            />
+                            <span>{{ isImageCopied(slot.image.id || slot.image.url) ? '已复制' : '复制' }}</span>
+                          </button>
                           <a
                             :href="downloadHref(slot.image.url)"
                             download
@@ -1452,6 +1482,22 @@
                           <span>转视频</span>
                         </button>
                         <span class="ka-dock-sep" aria-hidden="true"></span>
+                        <button
+                          type="button"
+                          class="ka-dock-btn"
+                          :class="{ 'is-copied': isImageCopied(img.id || img.url) }"
+                          title="复制原图到剪贴板"
+                          :disabled="isImageCopying(img.id || img.url)"
+                          @click="copyMediaImage(img.url, img.id || img.url)"
+                        >
+                          <Icon
+                            :icon="isImageCopying(img.id || img.url) ? 'lucide:loader-circle' : (isImageCopied(img.id || img.url) ? 'lucide:check' : 'lucide:copy')"
+                            :class="{ spin: isImageCopying(img.id || img.url) }"
+                            width="13"
+                            height="13"
+                          />
+                          <span>{{ isImageCopied(img.id || img.url) ? '已复制' : '复制' }}</span>
+                        </button>
                         <a
                           :href="downloadHref(img.url)"
                           :download="img.name"
@@ -2542,6 +2588,16 @@
                 <div style="padding: 11px 13px; display: flex; align-items: center; justify-content: space-between; gap: 6px">
                   <span style="font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ item.name }}</span>
                   <div v-if="item.media_type !== 'video'" style="display: flex; gap: 4px; flex-shrink: 0">
+                    <button
+                      type="button"
+                      class="ka-btn sm"
+                      style="height: 24px; padding: 0 8px; font-size: 11px"
+                      title="复制原图到剪贴板"
+                      :disabled="isImageCopying(item.id || item.url)"
+                      @click="copyMediaImage(item.url, item.id || item.url)"
+                    >
+                      {{ isImageCopied(item.id || item.url) ? '已复制' : '复制' }}
+                    </button>
                     <button type="button" class="ka-btn sm" style="height: 24px; padding: 0 9px; font-size: 11px" @click="sendAssetToImage(item)">改图</button>
                     <button type="button" class="ka-btn sm" style="height: 24px; padding: 0 9px; font-size: 11px" @click="sendAssetToVideo(item)">转视频</button>
                   </div>
@@ -2642,7 +2698,26 @@
         <section class="ka-lightbox" role="dialog" aria-modal="true" aria-label="检视作品">
           <div class="ka-lightbox-stage">
             <video v-if="selectedImage.media_type === 'video'" :src="selectedImage.url" controls autoplay loop></video>
-            <img v-else :src="selectedImage.url" :alt="selectedImage.name" referrerpolicy="no-referrer" />
+            <template v-else>
+              <img :src="selectedImage.url" :alt="selectedImage.name" referrerpolicy="no-referrer" />
+              <button
+                v-if="selectedImage.url"
+                type="button"
+                class="ka-lightbox-copy-float"
+                :class="{ 'is-copied': isImageCopied(selectedImage.id || selectedImage.url) }"
+                title="一键复制高清原图到剪贴板 (Ctrl/Cmd + C)"
+                :disabled="isImageCopying(selectedImage.id || selectedImage.url)"
+                @click.stop="copyMediaImage(selectedImage.url, selectedImage.id || selectedImage.url)"
+              >
+                <Icon
+                  :icon="isImageCopying(selectedImage.id || selectedImage.url) ? 'lucide:loader-circle' : (isImageCopied(selectedImage.id || selectedImage.url) ? 'lucide:check' : 'lucide:copy')"
+                  :class="{ spin: isImageCopying(selectedImage.id || selectedImage.url) }"
+                  width="13.5"
+                  height="13.5"
+                />
+                <span>{{ isImageCopying(selectedImage.id || selectedImage.url) ? '复制中…' : (isImageCopied(selectedImage.id || selectedImage.url) ? '已复制图片' : '复制图片') }}</span>
+              </button>
+            </template>
           </div>
 
           <aside class="ka-lightbox-aside">
@@ -2796,18 +2871,36 @@
                   </button>
                 </div>
               </template>
-              <div v-if="imageViewerSource === 'gallery'" style="display: flex; gap: 8px">
+              <div v-if="imageViewerSource === 'gallery' || (selectedImage.media_type !== 'video' && selectedImage.url)" style="display: flex; gap: 8px">
+                <button
+                  v-if="selectedImage.media_type !== 'video' && selectedImage.url"
+                  type="button"
+                  class="ka-btn"
+                  :class="{ primary: isImageCopied(selectedImage.id || selectedImage.url) || (imageViewerSource === 'gallery' && !selectedImage.prompt && !selectedImage.references?.length) }"
+                  style="flex: 1"
+                  title="复制高清原图到剪贴板 (Ctrl/Cmd + C)"
+                  :disabled="isImageCopying(selectedImage.id || selectedImage.url)"
+                  @click="copyMediaImage(selectedImage.url, selectedImage.id || selectedImage.url)"
+                >
+                  <Icon
+                    :icon="isImageCopying(selectedImage.id || selectedImage.url) ? 'lucide:loader-circle' : (isImageCopied(selectedImage.id || selectedImage.url) ? 'lucide:check' : 'lucide:copy')"
+                    :class="{ spin: isImageCopying(selectedImage.id || selectedImage.url) }"
+                    width="14"
+                    height="14"
+                  />{{ isImageCopying(selectedImage.id || selectedImage.url) ? '复制中…' : (isImageCopied(selectedImage.id || selectedImage.url) ? '已复制图片' : '复制图片') }}
+                </button>
                 <a
+                  v-if="selectedImage.url"
                   :href="viewerDownloadUrl"
                   :download="selectedImage.name"
                   class="ka-btn"
-                  :class="{ primary: !selectedImage.prompt && !selectedImage.references?.length }"
+                  :class="{ primary: selectedImage.media_type === 'video' && !selectedImage.prompt && !selectedImage.references?.length }"
                   style="flex: 1"
                   @click.prevent.stop="downloadMediaFile(selectedImage.url, selectedImage.name)"
                 >
                   <Icon icon="lucide:download" width="14" height="14" />下载原文件
                 </a>
-                <button type="button" class="ka-btn danger" title="删除作品" @click="runGalleryAction('delete', selectedImage.id)">
+                <button v-if="imageViewerSource === 'gallery'" type="button" class="ka-btn danger" title="删除作品" @click="runGalleryAction('delete', selectedImage.id)">
                   <Icon icon="lucide:trash-2" width="14" height="14" />删除
                 </button>
               </div>
@@ -4511,6 +4604,143 @@ async function downloadMediaFile(rawUrl: string, suggestedName?: string) {
     }
     window.open(url, '_blank', 'noopener,noreferrer')
     showToast('info', '该外部存储未开放跨域直下，已在新标签页打开原文件（不会离开当前工作台）')
+  }
+}
+
+const copyingImageKey = ref('')
+const copiedImageKey = ref('')
+let copiedImageResetTimer: ReturnType<typeof setTimeout> | null = null
+
+function isImageCopying(key: unknown): boolean {
+  const clean = String(key || '').trim()
+  return Boolean(clean) && copyingImageKey.value === clean
+}
+
+function isImageCopied(key: unknown): boolean {
+  const clean = String(key || '').trim()
+  return Boolean(clean) && copiedImageKey.value === clean
+}
+
+async function hasPngMagicSignature(blob: Blob): Promise<boolean> {
+  if (!blob || blob.size < 8) return false
+  const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer())
+  const sig = [137, 80, 78, 71, 13, 10, 26, 10]
+  return sig.every((byte, idx) => head[idx] === byte)
+}
+
+async function convertImageBlobToPng(blob: Blob): Promise<Blob> {
+  if (!blob || !blob.size) throw new Error('图片内容为空')
+  if (await hasPngMagicSignature(blob)) {
+    return blob.type === 'image/png' ? blob : new Blob([blob], { type: 'image/png' })
+  }
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob)
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = bitmap.width
+        canvas.height = bitmap.height
+        const ctx = canvas.getContext('2d')
+        if (ctx && canvas.width && canvas.height) {
+          ctx.drawImage(bitmap, 0, 0)
+          const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'))
+          if (pngBlob && pngBlob.size) return pngBlob
+        }
+      } finally {
+        bitmap.close()
+      }
+    } catch {
+      // Fall through to HTMLImageElement decode path (e.g. SVG)
+    }
+  }
+  const objectUrl = URL.createObjectURL(blob)
+  try {
+    const pngFromImg = await tryCanvasImageBlob(objectUrl)
+    if (pngFromImg && pngFromImg.size) return pngFromImg
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+  throw new Error('当前图像格式无法转换为剪贴板 PNG')
+}
+
+async function resolveClipboardPngBlob(url: string): Promise<Blob> {
+  if (url.startsWith('blob:') || url.startsWith('data:')) {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`读取本地图像失败 (${res.status})`)
+    return convertImageBlobToPng(await res.blob())
+  }
+
+  let parsedOrigin = ''
+  try {
+    parsedOrigin = new URL(url, window.location.origin).origin
+  } catch {
+    parsedOrigin = ''
+  }
+
+  if (parsedOrigin && parsedOrigin === window.location.origin) {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`读取图像失败 (${res.status})`)
+    return convertImageBlobToPng(await res.blob())
+  }
+
+  if (runtimeMode.value === 'local' && /^https?:\/\//i.test(url)) {
+    const proxyHref = `/api/download-remote?url=${encodeURIComponent(url)}&name=clipboard.png`
+    const res = await fetch(proxyHref)
+    if (!res.ok) throw new Error(`拉取远程原图失败 (${res.status})`)
+    return convertImageBlobToPng(await res.blob())
+  }
+
+  try {
+    const res = await fetch(url, { mode: 'cors', credentials: 'omit' })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return await convertImageBlobToPng(await res.blob())
+  } catch {
+    const canvasBlob = await tryCanvasImageBlob(url)
+    if (canvasBlob && canvasBlob.size) return canvasBlob
+    throw new Error('该外部存储节点未开放跨域读取，请点击下载原文件')
+  }
+}
+
+async function copyMediaImage(rawUrl: string, itemKey?: unknown) {
+  const url = String(rawUrl || '').trim()
+  if (!url) return
+  const stateKey = String(itemKey || url).trim() || url
+  if (copyingImageKey.value === stateKey) return
+
+  if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+    showToast('warning', '当前环境不支持图片直写剪贴板（需 HTTPS 或 localhost 访问），请点击下载原文件')
+    return
+  }
+
+  copyingImageKey.value = stateKey
+  try {
+    const pngPromise = resolveClipboardPngBlob(url)
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'image/png': pngPromise }),
+      ])
+    } catch (firstErr: any) {
+      if (firstErr instanceof TypeError || /promise|blob|type/i.test(String(firstErr?.message || ''))) {
+        const resolvedBlob = await pngPromise
+        await navigator.clipboard.write([
+          new ClipboardItem({ 'image/png': resolvedBlob }),
+        ])
+      } else {
+        throw firstErr
+      }
+    }
+
+    copiedImageKey.value = stateKey
+    if (copiedImageResetTimer) clearTimeout(copiedImageResetTimer)
+    copiedImageResetTimer = setTimeout(() => {
+      if (copiedImageKey.value === stateKey) copiedImageKey.value = ''
+    }, 2200)
+    showToast('success', '已复制高清原图到剪贴板，可直接 Ctrl/Cmd+V 粘贴')
+  } catch (err: any) {
+    const msg = String(err?.message || '').trim()
+    showToast('error', msg ? `复制图片失败：${msg}` : '复制图片失败，请点击下载原文件')
+  } finally {
+    if (copyingImageKey.value === stateKey) copyingImageKey.value = ''
   }
 }
 
@@ -8416,6 +8646,27 @@ function onPasteImages(event: ClipboardEvent) {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (
+    selectedImage.value
+    && selectedImage.value.media_type !== 'video'
+    && selectedImage.value.url
+    && !confirmation.value
+    && !canvasComposerOpen.value
+    && !connectionOpen.value
+    && (event.metaKey || event.ctrlKey)
+    && !event.shiftKey
+    && !event.altKey
+    && event.key.toLowerCase() === 'c'
+  ) {
+    const target = event.target as HTMLElement | null
+    const inEditable = Boolean(target && (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable))
+    const hasTextSelection = Boolean(window.getSelection?.()?.toString().trim())
+    if (!inEditable && !hasTextSelection) {
+      event.preventDefault()
+      void copyMediaImage(selectedImage.value.url, selectedImage.value.id || selectedImage.value.url)
+      return
+    }
+  }
   if (event.key !== 'Escape') return
   if (confirmation.value) resolveConfirmation(false)
   else if (canvasComposerOpen.value) canvasComposerOpen.value = false

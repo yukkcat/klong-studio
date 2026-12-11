@@ -3080,7 +3080,7 @@ a {
   left: 50%;
   bottom: 11px;
   transform: translate(-50%, 6px);
-  max-width: calc(100% - 16px);
+  max-width: calc(100% - 14px);
   padding: 4px;
   border-radius: 999px;
   background: rgba(15, 15, 18, 0.78);
@@ -3091,10 +3091,15 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.18s var(--st-ease-out), transform 0.22s var(--st-ease-spring);
   z-index: 2;
+}
+.ka-hover-dock::-webkit-scrollbar {
+  display: none;
 }
 .ka-art-card:hover .ka-hover-dock,
 .ka-art-card:focus-within .ka-hover-dock {
@@ -3136,6 +3141,18 @@ a {
 }
 .ka-dock-btn:active {
   transform: scale(0.95);
+}
+.ka-dock-btn.is-copied {
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.16);
+}
+.ka-batch-grid.cols-3 .ka-dock-btn,
+.ka-batch-grid.cols-4 .ka-dock-btn,
+.ka-batch-grid.cols-multi .ka-dock-btn,
+.ka-true-masonry .ka-dock-btn {
+  padding: 0 7.5px;
+  font-size: 11px;
+  gap: 3.5px;
 }
 
 .ka-gallery-check {
@@ -3405,6 +3422,7 @@ a {
 }
 
 .ka-lightbox-stage {
+  position: relative;
   background: #09090b;
   display: grid;
   place-items: center;
@@ -3412,6 +3430,41 @@ a {
   height: 100%;
   padding: 16px;
   overflow: hidden;
+}
+.ka-lightbox-copy-float {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 3;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(15, 15, 18, 0.76);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  color: rgba(244, 244, 245, 0.96);
+  font-size: 12px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 5.5px;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.ka-lightbox-copy-float:hover:not(:disabled) {
+  background: rgba(28, 28, 34, 0.9);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+.ka-lightbox-copy-float:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.ka-lightbox-copy-float.is-copied {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.45);
+  background: rgba(15, 28, 20, 0.84);
 }
 .ka-lightbox-stage img,
 .ka-lightbox-stage video {

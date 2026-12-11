@@ -554,6 +554,15 @@ function blobFromBase64(value: string, mime = '') {
   return new Blob([bytes], { type: imageMimeFromBytes(bytes, mime) })
 }
 
+async function ensureTypedImageBlob(blob: Blob, fallbackMime = ''): Promise<Blob> {
+  if (!blob || !blob.size) return blob
+  const low = String(blob.type || '').toLowerCase()
+  if (low.startsWith('image/') && !low.includes('octet-stream')) return blob
+  const head = new Uint8Array(await blob.slice(0, 256).arrayBuffer())
+  const detected = imageMimeFromBytes(head, fallbackMime || low)
+  return new Blob([blob], { type: detected })
+}
+
 async function imageDimensions(blob: Blob): Promise<{ width?: number; height?: number }> {
   try {
     const bitmap = await createImageBitmap(blob)
@@ -1634,7 +1643,8 @@ class BrowserRuntime implements StudioRuntime {
     const image = await this.db.get('images', imageId) as StoredImage | undefined
     if (!image) return ''
     if (!image.blob || !image.blob.size) return image.remote_url || ''
-    const url = URL.createObjectURL(image.blob)
+    const readyBlob = image.media_type === 'video' ? image.blob : await ensureTypedImageBlob(image.blob)
+    const url = URL.createObjectURL(readyBlob)
     this.objectUrls.set(imageId, url)
     return url
   }
@@ -1761,7 +1771,7 @@ class BrowserRuntime implements StudioRuntime {
     const dataUrl = String(payload.data_url || '').trim()
     if (!dataUrl.startsWith('data:image/')) throw new Error('仅支持上传 PNG、JPEG 或 WebP 图片')
     const resp = await fetch(dataUrl)
-    const blob = await resp.blob()
+    const blob = await ensureTypedImageBlob(await resp.blob())
     const id = randomId()
     const ext = blob.type === 'image/webp' ? '.webp' : blob.type === 'image/jpeg' ? '.jpg' : '.png'
     const rawName = String(payload.name || 'reference').replace(/\.[^.]+$/, '').slice(0, 40) || 'reference'
@@ -3036,7 +3046,7 @@ class BrowserRuntime implements StudioRuntime {
           try {
             const imageResponse = await fetch(image.url, { credentials: 'omit', signal: controller.signal })
             if (!imageResponse.ok) throw await this.generationError(imageResponse)
-            return { blob: await imageResponse.blob(), protocol: 'gemini', remoteUrl: image.url }
+            return { blob: await ensureTypedImageBlob(await imageResponse.blob()), protocol: 'gemini', remoteUrl: image.url }
           } catch (dlErr: any) {
             if (dlErr instanceof TypeError && !controller.signal.aborted) {
               return { blob: new Blob([]), protocol: 'gemini', remoteUrl: image.url }
@@ -3135,7 +3145,7 @@ class BrowserRuntime implements StudioRuntime {
         try {
           const imageResponse = await fetch(imageUrl, { credentials: 'omit', signal: controller.signal })
           if (!imageResponse.ok) throw await this.generationError(imageResponse)
-          return { blob: await imageResponse.blob(), protocol, remoteUrl: imageUrl }
+          return { blob: await ensureTypedImageBlob(await imageResponse.blob()), protocol, remoteUrl: imageUrl }
         } catch (dlErr: any) {
           if (dlErr instanceof TypeError && !controller.signal.aborted) {
             return { blob: new Blob([]), protocol, remoteUrl: imageUrl }
