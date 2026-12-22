@@ -141,15 +141,15 @@ OPENAI_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "generate_video",
-            "description": "在工作台中提交异步视频生成、编辑或续拍延长任务（支持文生视频、首帧/尾帧、多参考图、参考视频与参考音频）。",
+            "description": "在工作台中提交异步视频生成、编辑、续拍延长或 2 倍视频超分任务（支持全系 19 款视频模型：文生视频、首帧/尾帧、多参考图、参考视频与参考音频）。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "prompt": {"type": "string", "description": "视频镜头运动、主体与光影描述提示词（Seedance 支持 @图1/@视频1/@音频1，MiniMax H3 支持 <Picture 1>/<Audio 1>）"},
-                    "model": {"type": "string", "description": "可选视频模型，如 seedance2.5、seedance2.5-flash、seedance2.5-flash-fixed、seedance2.0、grok-imagine-video-1.5、wan-3.0、magi2、minimax-h3、muse-video"},
-                    "task_mode": {"type": "string", "enum": ["generate", "edit", "extend"], "description": "Seedance 专属模式：generate 常规生成、edit 视频编辑、extend 续拍延长（edit/extend 必须且只能传 1 段参考视频）"},
-                    "seconds": {"type": "integer", "description": "视频时长秒数 (1-30)，默认 5"},
-                    "resolution": {"type": "string", "enum": ["480p", "720p", "768p", "1080p", "1088p", "1440p", "4k"], "description": "分辨率档位，默认 720p"},
+                    "prompt": {"type": "string", "description": "视频镜头运动、主体与光影描述提示词（Seedance 支持 @图1/@video1/@音频1，Muse 2.0 支持 @Image1/@Video1/@Audio1，MiniMax H3 支持 <Picture 1>/<Audio 1>；视频超分可省略）"},
+                    "model": {"type": "string", "description": "可选视频模型，如 seedance2.6-flash、seedance2.6、seedance2.5、kling-4.5、pixverse-v7、gemini-omni-1.2-flash、muse-video、happywan、happywan-fixed、seedance2.5-fixed、grok-imagine-video-1.5、wan-3.0、magi2、minimax-h3、视频超分"},
+                    "task_mode": {"type": "string", "enum": ["generate", "edit", "extend", "upscale"], "description": "模式：generate 常规生成、edit 视频编辑（seedance2.6*/2.5*）、extend 续拍延长（seedance2.6*/2.5/muse-video）、upscale 2倍超分（视频超分）"},
+                    "seconds": {"type": "integer", "description": "视频时长秒数 (1-60)，默认 5"},
+                    "resolution": {"type": "string", "enum": ["360p", "480p", "720p", "768p", "1080p", "1088p", "1440p", "2k", "4k"], "description": "分辨率档位，默认 720p"},
                     "aspect_ratio": {"type": "string", "description": "视频画幅比例，如 16:9、9:16、1:1、4:3、3:4、21:9"},
                     "reference_asset_ids": {
                         "type": "array",
@@ -164,25 +164,33 @@ OPENAI_TOOLS: list[dict[str, Any]] = [
                     "reference_video_asset_ids": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "可选：工作台作品库中的视频作品 ID 列表（Seedance / Wan 3.0 / MAGI-2 支持）",
+                        "description": "可选：工作台作品库中的视频作品 ID 列表（Seedance / PixVerse V7 / HappyWan / Wan 3.0 / Muse 2.0 / 视频超分支持）",
                     },
                     "reference_videos": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "可选：公网 HTTPS 参考视频链接列表（Seedance / Wan 3.0 / MAGI-2 支持）",
+                        "description": "可选：公网 HTTPS 参考视频链接列表",
                     },
                     "reference_audios": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "可选：公网 HTTPS 参考音频链接列表（Seedance / Wan 3.0 / MAGI-2 / MiniMax H3 支持）",
+                        "description": "可选：公网 HTTPS 参考音频链接列表",
                     },
                     "last_frame": {
                         "type": "string",
-                        "description": "可选：尾帧图片公网 HTTPS 链接（seedance2.0 / seedance2.5-flash-fixed / grok-imagine-video-1.5 支持）",
+                        "description": "可选：尾帧图片公网 HTTPS 链接（seedance2.6*/2.5/2.0、kling-4.5、happywan*、muse-video、grok-imagine-video-1.5 支持）",
                     },
                     "last_frame_asset_id": {
                         "type": "string",
                         "description": "可选：工作台图片作品 ID 作为尾帧",
+                    },
+                    "generate_audio": {
+                        "type": "boolean",
+                        "description": "可选：原生音频开关（kling-4.5 / seedance2.5-fixed 支持，默认 true）",
+                    },
+                    "mute_voice": {
+                        "type": "boolean",
+                        "description": "可选：Muse 2.0 人物静音开关（保留环境音与 BGM，默认 false）",
                     },
                     "style": {
                         "type": "integer",
@@ -190,7 +198,7 @@ OPENAI_TOOLS: list[dict[str, Any]] = [
                     },
                     "seed": {
                         "type": "integer",
-                        "description": "可选：MiniMax H3 随机种子（0-2147483647）",
+                        "description": "可选：随机种子（0-2147483647）",
                     },
                 },
                 "required": ["prompt"],
@@ -796,7 +804,7 @@ def _probe_claude_gateway_models(base_url: str, token: str) -> list[str]:
             return []
         non_chat_prefixes = (
             "gpt-image-", "nano-banana", "nana-banana", "seedream", "grok-imagine-",
-            "seedance", "wan-", "magi", "minimax-h", "muse-video", "sora", "veo", "kling", "vidu",
+            "seedance", "wan-", "happywan", "magi", "minimax-h", "muse-video", "pixverse", "gemini-omni-", "sora", "veo", "kling", "vidu",
         )
         discovered: list[str] = []
         for r in rows:
@@ -2700,12 +2708,12 @@ class AgentManager:
             }
 
         if name == "generate_video":
-            prompt = str(args.get("prompt") or "").strip()
-            if not prompt:
-                return {"error": "prompt is required"}
             vid_model = _clean(args.get("model")) or self.default_video_model()
             if not vid_model:
                 return {"error": "当前密钥下未检测到视频模型，请在右上角「设置 → 密钥」中添加包含视频模型的密钥。"}
+            prompt = str(args.get("prompt") or "").strip()
+            if not prompt and vid_model != "视频超分":
+                return {"error": "prompt is required"}
             spec = video_model_spec(vid_model)
             allowed_res = [str(r).lower() for r in (spec.get("resolutions") or ["720p"])]
             req_res = _clean(args.get("resolution")).lower() or allowed_res[0]
@@ -2725,18 +2733,19 @@ class AgentManager:
             allowed_ratios = list(spec.get("ratios") or ["16:9"])
             req_ratio = _clean(args.get("aspect_ratio")) or allowed_ratios[0]
             ratio = req_ratio if req_ratio in allowed_ratios else allowed_ratios[0]
-            min_s = int(spec.get("min_seconds") or 2)
+            min_s = int(spec.get("min_seconds") or 1)
             max_s = int(spec.get("max_seconds") or 30)
             def_s = int(spec.get("default_seconds") or 5)
             seconds = max(min_s, min(max_s, int(args.get("seconds") or def_s)))
-            ref_ids = [_clean(x) for x in (args.get("reference_asset_ids") or []) if _clean(x)]
-            ref_urls = [_clean(x) for x in (args.get("reference_images") or []) if _clean(x)]
+            ref_ids = [] if vid_model == "视频超分" else [_clean(x) for x in (args.get("reference_asset_ids") or []) if _clean(x)]
+            ref_urls = [] if vid_model == "视频超分" else [_clean(x) for x in (args.get("reference_images") or []) if _clean(x)]
             ref_vid_ids = [_clean(x) for x in (args.get("reference_video_asset_ids") or []) if _clean(x)]
             ref_vid_urls = [_clean(x) for x in (args.get("reference_videos") or []) if _clean(x)]
             ref_aud_urls = [_clean(x) for x in (args.get("reference_audios") or []) if _clean(x)]
-            task_mode = _clean(args.get("task_mode")).lower() or "generate"
-            if task_mode not in {"generate", "edit", "extend"}:
-                task_mode = "generate"
+            supported_modes = list(spec.get("modes") or ["generate"])
+            task_mode = _clean(args.get("task_mode")).lower() or ("upscale" if supported_modes[0] == "upscale" else "generate")
+            if task_mode not in supported_modes:
+                task_mode = supported_modes[0]
             last_frame = _clean(args.get("last_frame"))
             last_frame_asset_id = _clean(args.get("last_frame_asset_id"))
             style_val = int(args.get("style") or 0) if args.get("style") else 0
@@ -2758,6 +2767,8 @@ class AgentManager:
                     "reference_audios": ref_aud_urls,
                     **({"last_frame": last_frame} if last_frame else {}),
                     **({"last_frame_asset_id": last_frame_asset_id} if last_frame_asset_id else {}),
+                    **({"generate_audio": bool(args.get("generate_audio"))} if isinstance(args.get("generate_audio"), bool) else {}),
+                    **({"mute_voice": bool(args.get("mute_voice"))} if isinstance(args.get("mute_voice"), bool) else {}),
                     **({"style": style_val} if 1 <= style_val <= 4 else {}),
                     **({"seed": int(seed_val)} if seed_val is not None and str(seed_val).strip() != "" else {}),
                     "filename": "agent-video",

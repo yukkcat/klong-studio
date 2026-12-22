@@ -31,7 +31,7 @@ from image_sizes import constrain_image_size
 from pricing_catalog import classify_models_for_connection, fallback_image_protocol, resolve_model_info
 
 
-MODEL_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,119}$")
+MODEL_ID_PATTERN = re.compile(r"^[a-z0-9\u4e00-\u9fff][a-z0-9._\-\u4e00-\u9fff]{0,119}$")
 GEMINI_RATIOS = {
     "1:1", "2:3", "3:2", "3:4", "4:3", "5:4", "4:5", "9:16", "16:9", "21:9",
     "3:1", "1:3", "8:1", "4:1", "1:4", "1:8",

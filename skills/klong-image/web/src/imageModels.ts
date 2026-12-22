@@ -20,6 +20,13 @@ export type VideoModelSpec = {
   supports_last_frame?: boolean
   supports_style?: boolean
   supports_seed?: boolean
+  supports_audio_toggle?: boolean
+  supports_mute_voice?: boolean
+  supports_draft_upgrade?: boolean
+  allow_multimodal_in_edit?: boolean
+  cap_ref_video_res_720p?: boolean
+  requires_auto_ratio_for_last_frame?: boolean
+  first_frame_only_for_single_image?: boolean
   billing?: 'per_second' | 'per_request'
 }
 
@@ -46,7 +53,7 @@ export type CatalogModelEntry = {
   }>
 }
 
-const MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,119}$/
+const MODEL_ID_PATTERN = /^[a-z0-9\u4e00-\u9fff][a-z0-9._\-\u4e00-\u9fff]{0,119}$/
 const QUALITY_OPTIONS: Readonly<Record<string, readonly ImageQuality[]>> = {
   'gpt-image-2': ['auto', 'low', 'medium', 'high'],
   'gpt-image-2-1k': ['auto', 'low', 'medium', 'high'],
@@ -72,6 +79,46 @@ const QUALITY_OPTIONS: Readonly<Record<string, readonly ImageQuality[]>> = {
 }
 
 export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
+  'seedance2.6': {
+    label: 'Seedance 2.6',
+    resolutions: ['720p', '1080p', '4k'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 4,
+    max_seconds: 30,
+    default_seconds: 5,
+    modes: ['generate', 'edit', 'extend'],
+    supports_reference_images: true,
+    max_reference_images: 30,
+    supports_reference_videos: true,
+    max_reference_videos: 10,
+    supports_reference_audios: true,
+    max_reference_audios: 10,
+    max_total_references: 50,
+    supports_last_frame: true,
+    allow_multimodal_in_edit: true,
+    cap_ref_video_res_720p: false,
+    billing: 'per_second',
+  },
+  'seedance2.6-flash': {
+    label: 'Seedance 2.6 Flash',
+    resolutions: ['720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 4,
+    max_seconds: 30,
+    default_seconds: 5,
+    modes: ['generate', 'edit', 'extend'],
+    supports_reference_images: true,
+    max_reference_images: 10,
+    supports_reference_videos: true,
+    max_reference_videos: 5,
+    supports_reference_audios: true,
+    max_reference_audios: 5,
+    max_total_references: 20,
+    supports_last_frame: true,
+    allow_multimodal_in_edit: true,
+    cap_ref_video_res_720p: false,
+    billing: 'per_second',
+  },
   'seedance2.5': {
     label: 'Seedance 2.5',
     resolutions: ['480p', '720p', '1080p', '4k'],
@@ -87,6 +134,8 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     supports_reference_audios: true,
     max_reference_audios: 10,
     max_total_references: 50,
+    supports_last_frame: true,
+    cap_ref_video_res_720p: true,
     billing: 'per_second',
   },
   'seedance2.5-flash': {
@@ -96,7 +145,25 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     min_seconds: 4,
     max_seconds: 30,
     default_seconds: 5,
-    modes: ['generate', 'edit', 'extend'],
+    modes: ['generate', 'edit'],
+    supports_reference_images: true,
+    max_reference_images: 30,
+    supports_reference_videos: true,
+    max_reference_videos: 5,
+    supports_reference_audios: true,
+    max_reference_audios: 10,
+    max_total_references: 40,
+    cap_ref_video_res_720p: true,
+    billing: 'per_second',
+  },
+  'seedance2.5-fixed': {
+    label: 'Seedance 2.5 Fixed',
+    resolutions: ['720p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 4,
+    max_seconds: 30,
+    default_seconds: 5,
+    modes: ['generate'],
     supports_reference_images: true,
     max_reference_images: 30,
     supports_reference_videos: true,
@@ -104,24 +171,8 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     supports_reference_audios: true,
     max_reference_audios: 10,
     max_total_references: 50,
-    billing: 'per_second',
-  },
-  'seedance2.5-flash-fixed': {
-    label: 'Seedance 2.5 Flash Fixed',
-    resolutions: ['720p'],
-    ratios: ['16:9', '9:16', '4:3', '3:4', '1:1'],
-    min_seconds: 4,
-    max_seconds: 30,
-    default_seconds: 5,
-    modes: ['generate', 'edit', 'extend'],
-    supports_reference_images: true,
-    max_reference_images: 10,
-    supports_reference_videos: true,
-    max_reference_videos: 5,
-    supports_reference_audios: true,
-    max_reference_audios: 5,
-    max_total_references: 20,
-    supports_last_frame: true,
+    supports_audio_toggle: true,
+    supports_seed: true,
     billing: 'per_request',
   },
   'seedance2.0': {
@@ -131,7 +182,7 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     min_seconds: 4,
     max_seconds: 15,
     default_seconds: 5,
-    modes: ['generate', 'edit', 'extend'],
+    modes: ['generate'],
     supports_reference_images: true,
     max_reference_images: 9,
     supports_reference_videos: true,
@@ -140,6 +191,8 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     max_reference_audios: 3,
     max_total_references: 12,
     supports_last_frame: true,
+    cap_ref_video_res_720p: true,
+    requires_auto_ratio_for_last_frame: true,
     billing: 'per_second',
   },
   'seedance2.0-fast': {
@@ -149,7 +202,7 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     min_seconds: 4,
     max_seconds: 15,
     default_seconds: 5,
-    modes: ['generate', 'edit', 'extend'],
+    modes: ['generate'],
     supports_reference_images: true,
     max_reference_images: 9,
     supports_reference_videos: true,
@@ -157,6 +210,7 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     supports_reference_audios: true,
     max_reference_audios: 3,
     max_total_references: 12,
+    cap_ref_video_res_720p: true,
     billing: 'per_second',
   },
   'seedance2.0-mini': {
@@ -166,7 +220,7 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     min_seconds: 4,
     max_seconds: 15,
     default_seconds: 5,
-    modes: ['generate', 'edit', 'extend'],
+    modes: ['generate'],
     supports_reference_images: true,
     max_reference_images: 9,
     supports_reference_videos: true,
@@ -174,75 +228,100 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     supports_reference_audios: true,
     max_reference_audios: 3,
     max_total_references: 12,
+    cap_ref_video_res_720p: true,
     billing: 'per_second',
   },
-  'seedance2.0-fixed': {
-    label: 'Seedance 2.0 Fixed',
-    resolutions: ['480p', '720p'],
+  'kling-4.5': {
+    label: 'Kling 4.5',
+    resolutions: ['1080p', '480p'],
     ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
     min_seconds: 4,
-    max_seconds: 15,
-    default_seconds: 5,
-    modes: ['generate', 'edit', 'extend'],
-    supports_reference_images: true,
-    max_reference_images: 9,
-    supports_reference_videos: true,
-    max_reference_videos: 3,
-    supports_reference_audios: true,
-    max_reference_audios: 3,
-    max_total_references: 12,
-    supports_last_frame: true,
-    billing: 'per_request',
-  },
-  'seedance2.0-fast-fixed': {
-    label: 'Seedance 2.0 Fast Fixed',
-    resolutions: ['480p', '720p'],
-    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
-    min_seconds: 4,
-    max_seconds: 15,
-    default_seconds: 5,
-    modes: ['generate', 'edit', 'extend'],
-    supports_reference_images: true,
-    max_reference_images: 9,
-    supports_reference_videos: true,
-    max_reference_videos: 3,
-    supports_reference_audios: true,
-    max_reference_audios: 3,
-    max_total_references: 12,
-    billing: 'per_request',
-  },
-  'happywan': {
-    label: 'HappyWan',
-    resolutions: ['480p', '720p', '1080p'],
-    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
-    min_seconds: 2,
-    max_seconds: 30,
+    max_seconds: 45,
     default_seconds: 5,
     modes: ['generate'],
     supports_reference_images: true,
-    max_reference_images: 10,
+    max_reference_images: 1,
+    supports_reference_videos: false,
+    max_reference_videos: 0,
+    supports_reference_audios: false,
+    max_reference_audios: 0,
+    max_total_references: 1,
+    supports_last_frame: true,
+    supports_audio_toggle: true,
+    supports_draft_upgrade: true,
+    first_frame_only_for_single_image: true,
+    billing: 'per_second',
+  },
+  'pixverse-v7': {
+    label: 'PixVerse V7',
+    resolutions: ['480p', '720p', '1080p', '2k'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 4,
+    max_seconds: 60,
+    default_seconds: 5,
+    modes: ['generate'],
+    supports_reference_images: true,
+    max_reference_images: 30,
     supports_reference_videos: true,
     max_reference_videos: 5,
     supports_reference_audios: true,
     max_reference_audios: 5,
-    max_total_references: 20,
+    max_total_references: 40,
+    supports_last_frame: false,
+    billing: 'per_second',
+  },
+  'gemini-omni-1.2-flash': {
+    label: 'Gemini Omni 1.2 Flash',
+    resolutions: ['360p', '720p', '1080p', '4k'],
+    ratios: ['16:9', '9:16'],
+    min_seconds: 3,
+    max_seconds: 15,
+    default_seconds: 5,
+    modes: ['generate'],
+    supports_reference_images: true,
+    max_reference_images: 7,
+    supports_reference_videos: false,
+    max_reference_videos: 0,
+    supports_reference_audios: false,
+    max_reference_audios: 0,
+    max_total_references: 7,
+    supports_last_frame: false,
+    billing: 'per_second',
+  },
+  'happywan': {
+    label: 'HappyWan 45s',
+    resolutions: ['480p', '720p', '1080p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 4,
+    max_seconds: 45,
+    default_seconds: 5,
+    modes: ['generate'],
+    supports_reference_images: true,
+    max_reference_images: 50,
+    supports_reference_videos: true,
+    max_reference_videos: 10,
+    supports_reference_audios: true,
+    max_reference_audios: 10,
+    max_total_references: 70,
+    supports_last_frame: true,
     billing: 'per_second',
   },
   'happywan-fixed': {
-    label: 'HappyWan Fixed',
-    resolutions: ['480p', '720p', '1080p'],
+    label: 'HappyWan 45s Fixed',
+    resolutions: ['720p', '480p', '1080p'],
     ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
-    min_seconds: 2,
-    max_seconds: 30,
+    min_seconds: 4,
+    max_seconds: 45,
     default_seconds: 5,
     modes: ['generate'],
     supports_reference_images: true,
-    max_reference_images: 10,
+    max_reference_images: 50,
     supports_reference_videos: true,
-    max_reference_videos: 5,
+    max_reference_videos: 10,
     supports_reference_audios: true,
-    max_reference_audios: 5,
-    max_total_references: 20,
+    max_reference_audios: 10,
+    max_total_references: 70,
+    supports_last_frame: true,
     billing: 'per_request',
   },
   'grok-imagine-video-1.5': {
@@ -283,18 +362,18 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
   'magi2': {
     label: 'MAGI-2',
     resolutions: ['1080p'],
-    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4'],
     min_seconds: 4,
     max_seconds: 30,
     default_seconds: 5,
     modes: ['generate'],
     supports_reference_images: true,
     max_reference_images: 10,
-    supports_reference_videos: true,
-    max_reference_videos: 5,
+    supports_reference_videos: false,
+    max_reference_videos: 0,
     supports_reference_audios: true,
     max_reference_audios: 5,
-    max_total_references: 20,
+    max_total_references: 15,
     billing: 'per_request',
   },
   'minimax-h3': {
@@ -317,23 +396,61 @@ export const BUILTIN_VIDEO_SPECS: Record<string, VideoModelSpec> = {
     billing: 'per_second',
   },
   'muse-video': {
-    label: 'Muse Video',
-    resolutions: ['720p', '1080p'],
-    ratios: ['16:9', '9:16'],
-    min_seconds: 1,
+    label: 'Muse 2.0 Video',
+    resolutions: ['720p'],
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    min_seconds: 4,
     max_seconds: 30,
-    default_seconds: 6,
-    modes: ['generate'],
+    default_seconds: 4,
+    modes: ['generate', 'extend'],
     supports_reference_images: true,
-    max_reference_images: 10,
-    supports_reference_videos: false,
-    max_reference_videos: 0,
+    max_reference_images: 20,
+    supports_reference_videos: true,
+    max_reference_videos: 5,
+    supports_reference_audios: true,
+    max_reference_audios: 5,
+    max_total_references: 30,
+    supports_last_frame: true,
+    supports_mute_voice: true,
+    supports_seed: true,
+    billing: 'per_second',
+  },
+  '视频超分': {
+    label: '2× 视频超分',
+    resolutions: ['2x'],
+    ratios: ['16:9'],
+    min_seconds: 1,
+    max_seconds: 300,
+    default_seconds: 5,
+    modes: ['upscale'],
+    supports_reference_images: false,
+    max_reference_images: 0,
+    supports_reference_videos: true,
+    max_reference_videos: 1,
     supports_reference_audios: false,
     max_reference_audios: 0,
-    max_total_references: 10,
-    billing: 'per_request',
+    max_total_references: 1,
+    billing: 'per_second',
   },
 }
+
+const VIDEO_FAMILY_PREFIXES = [
+  'seedance',
+  'grok-imagine-video',
+  'wan-',
+  'happywan',
+  'magi',
+  'minimax-h',
+  'muse-video',
+  'pixverse',
+  'gemini-omni-',
+  'sora',
+  'veo',
+  'kling',
+  'vidu',
+  '视频超分',
+  'video-upscale',
+]
 
 const dynamicCatalog = new Map<string, CatalogModelEntry>()
 
@@ -355,11 +472,11 @@ export function classifyModelKind(value: unknown): ModelKind | null {
   if (model.startsWith('gpt-') && !model.startsWith('gpt-image-')) return 'chat'
   const catalogHit = dynamicCatalog.get(model)
   if (catalogHit) return catalogHit.kind
-  if (model in BUILTIN_VIDEO_SPECS || ['seedance', 'grok-imagine-video', 'wan-', 'magi', 'minimax-h', 'muse-video', 'sora', 'veo', 'kling', 'vidu'].some((p) => model.startsWith(p))) {
+  if (model in BUILTIN_VIDEO_SPECS || VIDEO_FAMILY_PREFIXES.some((p) => model.startsWith(p))) {
     return 'video'
   }
   if (model.startsWith('gpt-image-') && !model.includes('-codex')) return 'image'
-  if (model.startsWith('nano-banana') || model.startsWith('nana-banana') || model.startsWith('seedream') || model.startsWith('grok-imagine-image')) return 'image'
+  if (model.startsWith('nano-banana') || model.startsWith('nana-banana') || model.startsWith('seedream') || model.startsWith('grok-imagine-image') || model.startsWith('midjourney') || model.startsWith('mj-')) return 'image'
   if (model.startsWith('gemini-') && (model.includes('image') || model.includes('banana'))) return 'image'
   return 'chat'
 }
@@ -375,7 +492,7 @@ export function imageModelProtocol(value: unknown): ImageModelProtocol | null {
     return catalogHit.protocol === 'gemini' ? 'gemini' : 'openai'
   }
   if (model.startsWith('gpt-image-') && !model.includes('-codex')) return 'openai'
-  if (model.startsWith('nano-banana') || model.startsWith('nana-banana') || model.startsWith('seedream') || model.startsWith('grok-imagine-image')) return 'openai'
+  if (model.startsWith('nano-banana') || model.startsWith('nana-banana') || model.startsWith('seedream') || model.startsWith('grok-imagine-image') || model.startsWith('midjourney') || model.startsWith('mj-')) return 'openai'
   if (model.startsWith('gemini-') && model.includes('banana')) return 'openai'
   if (model.startsWith('gemini-') && model.includes('image')) return 'gemini'
   return null
@@ -387,10 +504,21 @@ export function videoModelSpec(value: unknown): VideoModelSpec {
   if (model in BUILTIN_VIDEO_SPECS) return BUILTIN_VIDEO_SPECS[model]
   const catalogHit = dynamicCatalog.get(model)
   if (catalogHit?.video_spec) return catalogHit.video_spec
+  if (model.startsWith('seedance2.6-flash')) return BUILTIN_VIDEO_SPECS['seedance2.6-flash']
+  if (model.startsWith('seedance2.6')) return BUILTIN_VIDEO_SPECS['seedance2.6']
+  if (model.startsWith('seedance2.5') && model.endsWith('-fixed')) return BUILTIN_VIDEO_SPECS['seedance2.5-fixed']
+  if (model.startsWith('seedance2.5-flash')) return BUILTIN_VIDEO_SPECS['seedance2.5-flash']
   if (model.startsWith('seedance2.5')) return BUILTIN_VIDEO_SPECS['seedance2.5']
   if (model.startsWith('seedance')) return BUILTIN_VIDEO_SPECS['seedance2.0']
+  if (model.startsWith('kling')) return BUILTIN_VIDEO_SPECS['kling-4.5']
+  if (model.startsWith('pixverse')) return BUILTIN_VIDEO_SPECS['pixverse-v7']
+  if (model.startsWith('gemini-omni-')) return BUILTIN_VIDEO_SPECS['gemini-omni-1.2-flash']
+  if (model.startsWith('happywan') && model.endsWith('-fixed')) return BUILTIN_VIDEO_SPECS['happywan-fixed']
+  if (model.startsWith('happywan')) return BUILTIN_VIDEO_SPECS['happywan']
   if (model.startsWith('grok-imagine-video')) return BUILTIN_VIDEO_SPECS['grok-imagine-video-1.5']
   if (model.startsWith('wan-')) return BUILTIN_VIDEO_SPECS['wan-3.0']
+  if (model.startsWith('muse-video')) return BUILTIN_VIDEO_SPECS['muse-video']
+  if (model === 'video-upscale' || model.includes('视频超分')) return BUILTIN_VIDEO_SPECS['视频超分']
   return {
     label: raw || 'Video Model',
     resolutions: ['480p', '720p', '1080p'],
@@ -422,7 +550,7 @@ export function fallbackModelGroups(value: unknown): string[] {
   if (model.startsWith('gemini-') && model.includes('image')) {
     return ['香蕉分组', '香蕉2大甩卖']
   }
-  if (model in BUILTIN_VIDEO_SPECS || ['seedance', 'grok-imagine-video', 'wan-', 'magi', 'minimax-h', 'muse-video', 'sora', 'veo', 'kling', 'vidu'].some((p) => model.startsWith(p))) {
+  if (model in BUILTIN_VIDEO_SPECS || VIDEO_FAMILY_PREFIXES.some((p) => model.startsWith(p))) {
     return ['视频分组']
   }
   if (model.startsWith('gpt-6') || model.startsWith('gpt-5')) {

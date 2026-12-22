@@ -294,7 +294,7 @@
                   type="button"
                   class="ka-btn primary"
                   style="flex: 1"
-                  :disabled="approving || !approvalDraft.model || !approvalDraft.prompt.trim()"
+                  :disabled="approving || !approvalDraft.model || (!approvalDraft.prompt.trim() && approvalDraft.model !== '视频超分')"
                   @click="submitDecision('approve')"
                 >
                   <Icon :icon="approving ? 'lucide:loader-circle' : 'lucide:check'" :class="{ spin: approving }" width="14" height="14" />
@@ -751,9 +751,9 @@ const approvalVideoResOptions = computed<TabOption<string>[]>(() => (
 ))
 const approvalVideoSecOptions = computed<TabOption<number>[]>(() => {
   const spec = approvalVideoSpec.value
-  const candidates = [3, 4, 5, 6, 8, 10, 15, 30].filter((s) => s >= spec.min_seconds && s <= spec.max_seconds)
+  const candidates = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 45, 60].filter((s) => s >= spec.min_seconds && s <= spec.max_seconds)
   const picked = candidates.length > 4
-    ? [spec.min_seconds, 5, 10, spec.max_seconds].filter((v, i, arr) => v >= spec.min_seconds && v <= spec.max_seconds && arr.indexOf(v) === i)
+    ? [spec.min_seconds, 5, 10, spec.max_seconds].filter((v, i, arr) => v >= spec.min_seconds && v <= spec.max_seconds && arr.indexOf(v) === i).sort((a, b) => a - b)
     : candidates
   return (picked.length ? picked : [spec.default_seconds]).map((s) => ({ value: s, label: `${s}s` }))
 })
@@ -764,7 +764,7 @@ function syncDraftFromCurrent() {
   const args = c.toolArgs || {}
   if (c.toolName === 'generate_video') {
     const firstOpt = decodeScoped(props.videoModelOptions[0]?.value || '')
-    const fallbackModel = String(args.model || firstOpt.model || 'seedance2.5')
+    const fallbackModel = String(args.model || firstOpt.model || 'seedance2.6-flash')
     const matchedVal = resolveScoped(String(args.connection_id || ''), fallbackModel, props.videoModelOptions)
     const parsed = decodeScoped(matchedVal)
     approvalDraft.model = parsed.model || fallbackModel

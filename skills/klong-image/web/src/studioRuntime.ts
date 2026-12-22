@@ -103,6 +103,9 @@ type StoredImage = {
   resolution?: string
   aspect_ratio?: string
   seconds?: number
+  draft_task_id?: string
+  draft_upgrade_expires_at?: string
+  last_frame_url?: string
   connection_id?: string
   connection_name?: string
   width?: number
@@ -888,6 +891,7 @@ class BrowserRuntime implements StudioRuntime {
     if (method === 'POST' && url.pathname === '/api/library/unlock') return this.unlockPromptViaChat(payload)
     if (method === 'POST' && url.pathname === '/api/refresh') return this.refreshLibrary()
     if (method === 'POST' && url.pathname === '/api/settings/test') return this.testConnection(payload)
+    if (method === 'POST' && url.pathname === '/api/connections/sync-all') return this.syncAllConnections()
     if (method === 'POST' && url.pathname === '/api/connections') return this.saveConnection('', payload)
     if (method === 'GET' && url.pathname === '/api/gallery') return this.galleryPage(url.searchParams)
     if (method === 'POST' && url.pathname === '/api/gallery/upload') return this.uploadGalleryImage(payload)
@@ -1209,6 +1213,7 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async settingsSnapshot() {
+    await this.catalogSnapshot(false).catch(() => null)
     const stored = (await this.db.getAll('connections') as StoredConnection[])
       .sort((left, right) => left.created_at.localeCompare(right.created_at))
 
@@ -1218,10 +1223,24 @@ class BrowserRuntime implements StudioRuntime {
         .filter((n) => n && !/^(默认密钥|默认连接|密钥\s*\d+)$/.test(n)),
     )
     for (const rec of stored) {
+      let dirty = false
+      if (Array.isArray(rec.all_models) && rec.all_models.length) {
+        const rep = partitionModels(rec.all_models)
+        if (
+          rep.video_models.join(',') !== (rec.video_models || []).join(',')
+          || rep.image_models.join(',') !== (rec.models || []).join(',')
+          || rep.chat_models.join(',') !== (rec.chat_models || []).join(',')
+        ) {
+          rec.models = rep.image_models
+          rec.video_models = rep.video_models
+          rec.chat_models = rep.chat_models
+          if (rep.detected_groups.length) rec.detected_groups = rep.detected_groups
+          dirty = true
+        }
+      }
       const allIds = [...(rec.all_models || []), ...(rec.models || []), ...(rec.video_models || []), ...(rec.chat_models || [])]
       if (!allIds.length) continue
       const inferred = rec.detected_groups?.length ? rec.detected_groups : inferDetectedGroups(allIds)
-      let dirty = false
       if (inferred.length && !(rec.detected_groups?.length)) {
         rec.detected_groups = inferred
         dirty = true
@@ -1472,6 +1491,34 @@ class BrowserRuntime implements StudioRuntime {
       model_count: bundle.image_models.length,
       total_model_count: bundle.all_models.length,
     }
+  }
+
+  private async syncAllConnections() {
+    await this.catalogSnapshot(false).catch(() => null)
+    const stored = await this.db.getAll('connections') as StoredConnection[]
+    const configured = stored.filter((rec) => !rec.is_preset && Boolean(rec.key_cipher && rec.key_iv))
+    if (configured.length) {
+      await Promise.allSettled(configured.map(async (rec) => {
+        const key = await this.decryptKey(rec)
+        if (!key) return
+        const bundle = await this.fetchModelsBundle(rec.base_url || DEFAULT_BASE_URL, key)
+        if (!bundle.all_models.length) return
+        const updated: StoredConnection = {
+          ...rec,
+          models: bundle.image_models,
+          video_models: bundle.video_models,
+          chat_models: bundle.chat_models,
+          all_models: bundle.all_models,
+          detected_groups: bundle.detected_groups.length ? bundle.detected_groups : (rec.detected_groups || []),
+          models_synced_at: nowIso(),
+        }
+        await this.db.put('connections', updated)
+      }))
+    }
+    if (this.presetsCache?.items.length) {
+      await this.loadServerPresets(true).catch(() => [])
+    }
+    return this.settingsSnapshot()
   }
 
   private async storedProjectFolders(): Promise<StoredProjectFolder[]> {
@@ -2145,6 +2192,8 @@ class BrowserRuntime implements StudioRuntime {
       duration_seconds: result.duration_seconds || 0,
       thumbnail_url: image?.url || '',
       video_url: video?.url || '',
+      draft_task_id: String(job.draft_task_id || result.draft_task_id || ''),
+      last_frame_url: String(job.last_frame_url || result.last_frame_url || ''),
       error: String(job.error || '').slice(0, 240),
     }
   }
@@ -2375,15 +2424,59 @@ class BrowserRuntime implements StudioRuntime {
     grokRefMode?: string
     style?: number
     seed?: number | null
-  }): { body: Record<string, any>; effectiveRes: string; effectiveMode: string } {
+    generateAudio?: boolean
+    muteVoice?: boolean
+    draftTaskId?: string
+  }): { body: Record<string, any>; effectiveRes: string; effectiveRatio: string; effectiveMode: string } {
     const spec = videoModelSpec(opts.model)
-    const lowerModel = String(opts.model || '').toLowerCase()
+    const lowerModel = String(opts.model || '').trim().toLowerCase()
     const isSeedance = lowerModel.startsWith('seedance')
-    const effTaskMode = (isSeedance && ['generate', 'edit', 'extend'].includes(opts.taskMode)) ? opts.taskMode : 'generate'
-    const safeLastFrame = spec.supports_last_frame ? String(opts.lastFrame || '').trim() : ''
+    const isKling = lowerModel === 'kling-4.5'
+    const isHappyWan = lowerModel === 'happywan' || lowerModel === 'happywan-fixed'
+    const isMuse = lowerModel === 'muse-video'
+    const isUpscale = opts.model === '视频超分' || spec.modes?.[0] === 'upscale'
+    const draftTaskId = String(opts.draftTaskId || '').trim()
+
+    if (draftTaskId) {
+      if (!isKling || !draftTaskId.startsWith('kd_')) {
+        throw new Error('样片一键转 1080P 正片仅支持 kling-4.5 且需传入有效的 draft_task_id（以 kd_ 开头）')
+      }
+      return {
+        body: {
+          model: 'kling-4.5',
+          draft_task_id: draftTaskId,
+          resolution: '1080p',
+          return_last_frame: true,
+        },
+        effectiveRes: '1080p',
+        effectiveRatio: opts.aspectRatio || '16:9',
+        effectiveMode: 'draft-upgrade',
+      }
+    }
+
     const refImages = opts.refImages || []
     const refVideos = opts.refVideos || []
     const refAudios = opts.refAudios || []
+    const safeLastFrame = spec.supports_last_frame ? String(opts.lastFrame || '').trim() : ''
+
+    if (isUpscale) {
+      if (refVideos.length !== 1 || refImages.length || refAudios.length) {
+        throw new Error('视频超分模式请选择或上传 1 段待超分视频（最大 200 MB）')
+      }
+      return {
+        body: { model: opts.model },
+        effectiveRes: '2x',
+        effectiveRatio: opts.aspectRatio || '16:9',
+        effectiveMode: 'upscale',
+      }
+    }
+
+    const supportedModes = Array.isArray(spec.modes) && spec.modes.length ? spec.modes : ['generate']
+    const requestedMode = String(opts.taskMode || 'generate').trim().toLowerCase() || 'generate'
+    if (requestedMode !== 'generate' && !supportedModes.includes(requestedMode)) {
+      throw new Error(`模型 ${opts.model} 不支持 ${requestedMode} 模式（仅支持 ${supportedModes.join(' / ')}）`)
+    }
+    const effTaskMode = supportedModes.includes(requestedMode) ? requestedMode : 'generate'
 
     const maxImgs = spec.max_reference_images ?? 10
     const maxVids = spec.max_reference_videos ?? 0
@@ -2391,10 +2484,10 @@ class BrowserRuntime implements StudioRuntime {
     const maxTotal = spec.max_total_references ?? 20
 
     if (refVideos.length && !spec.supports_reference_videos) {
-      throw new Error(`模型 ${opts.model} 不支持参考视频（请改用 Seedance 系列、wan-3.0 或 magi2）`)
+      throw new Error(`模型 ${opts.model} 不支持参考视频（请改用 Seedance 系列、PixVerse V7、HappyWan、Wan 3.0 或 Muse 2.0）`)
     }
     if (refAudios.length && !spec.supports_reference_audios) {
-      throw new Error(`模型 ${opts.model} 不支持参考音频（请改用 Seedance 系列、wan-3.0、magi2 或 minimax-h3）`)
+      throw new Error(`模型 ${opts.model} 不支持参考音频（请改用 Seedance 系列、PixVerse V7、HappyWan、Wan 3.0、Muse 2.0、MAGI-2 或 MiniMax H3）`)
     }
     if (maxImgs && refImages.length > maxImgs) {
       throw new Error(`模型 ${opts.model} 最多支持 ${maxImgs} 张参考图片（当前传入 ${refImages.length} 张）`)
@@ -2408,15 +2501,42 @@ class BrowserRuntime implements StudioRuntime {
     if ((refImages.length + refVideos.length + refAudios.length) > maxTotal) {
       throw new Error(`模型 ${opts.model} 单次最多支持 ${maxTotal} 个多模态参考素材`)
     }
-
-    let effectiveRes = String(opts.resolution || '720p').toLowerCase()
-    if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
-      if (refVideos.length !== 1 || refImages.length || refAudios.length || safeLastFrame) {
-        throw new Error('Seedance 视频编辑与续拍延长模式必须且只能传入 1 段参考视频，不能同时混传图片或音频')
+    if (lowerModel === 'seedance2.5-flash' && refVideos.length > 0) {
+      if (refImages.length > 10 || refVideos.length > 5 || refAudios.length > 5 || (refImages.length + refVideos.length + refAudios.length) > 20) {
+        throw new Error('seedance2.5-flash 携带参考视频时，最多支持 10 张参考图 + 5 段参考视频 + 5 段参考音频（合计不超过 20 项）')
       }
-      if (effectiveRes === '1080p' || effectiveRes === '4k') effectiveRes = '720p'
-    } else if (isSeedance && refVideos.length && (effectiveRes === '1080p' || effectiveRes === '4k')) {
+    }
+    if (isHappyWan && refAudios.length > 0 && !refImages.length && !refVideos.length) {
+      throw new Error('HappyWan 传入参考音频时，需至少同时附带 1 张参考图或 1 段参考视频')
+    }
+
+    let effectiveRes = String(opts.resolution || spec.resolutions?.[0] || '720p').toLowerCase()
+    let effectiveRatio = String(opts.aspectRatio || spec.ratios?.[0] || '16:9')
+
+    if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
+      if (safeLastFrame) {
+        throw new Error('视频编辑与续拍延长模式不支持同时设置尾帧')
+      }
+      if (spec.allow_multimodal_in_edit) {
+        if (refVideos.length < 1) {
+          throw new Error(`模型 ${opts.model} 视频编辑与续拍延长模式至少需要传入 1 段源视频`)
+        }
+      } else {
+        if (refVideos.length !== 1 || refImages.length || refAudios.length) {
+          throw new Error(`模型 ${opts.model} 视频编辑与续拍延长模式仅支持传入 1 段源视频，不可混传图片或音频（如需多模态混合编辑或 1080P/4K 编辑请改用 seedance2.6 / seedance2.6-flash）`)
+        }
+      }
+      if (spec.cap_ref_video_res_720p && (effectiveRes === '1080p' || effectiveRes === '4k')) {
+        effectiveRes = '720p'
+      }
+    } else if (isSeedance && refVideos.length && spec.cap_ref_video_res_720p && (effectiveRes === '1080p' || effectiveRes === '4k')) {
       effectiveRes = '720p'
+    }
+
+    if (isMuse && effTaskMode === 'extend') {
+      if (refVideos.length !== 1 || refImages.length || refAudios.length || safeLastFrame) {
+        throw new Error('Muse 2.0 续拍延长（extend）模式请传入 1 段续写源视频，不要混传其他素材')
+      }
     }
 
     const isGrok = lowerModel === 'grok-imagine-video-1.5'
@@ -2426,30 +2546,75 @@ class BrowserRuntime implements StudioRuntime {
       effectiveRes = '720p'
     }
 
+    if (spec.requires_auto_ratio_for_last_frame && safeLastFrame) {
+      effectiveRatio = 'Auto'
+    }
+
     const cleanPrompt = String(opts.prompt || '').trim()
     if (!cleanPrompt && !grokSingleFirst) {
       throw new Error('请输入视频提示词（仅 grok-imagine-video-1.5 单张首帧模式可省略提示词）')
     }
+
+    const hasValidSeed = opts.seed !== undefined && opts.seed !== null && Number.isInteger(Number(opts.seed)) && Number(opts.seed) >= 0 && Number(opts.seed) <= 2147483647
 
     const body: Record<string, any> = {
       model: opts.model,
       ...(cleanPrompt ? { prompt: cleanPrompt } : {}),
       seconds: opts.seconds,
       resolution: effectiveRes,
-      aspect_ratio: opts.aspectRatio,
+      aspect_ratio: effectiveRatio,
     }
 
-    if (lowerModel === 'muse-video') {
+    if (isKling) {
+      if (effectiveRes === '480p') {
+        body.draft = true
+      }
+      body.generate_audio = opts.generateAudio !== false
+      body.return_last_frame = true
+      if (safeLastFrame && refImages.length !== 1) {
+        throw new Error('可灵 Kling 4.5 使用尾帧（last_frame）过渡时，必须同时传入 1 张首帧图片')
+      }
+      if (refImages.length === 1) {
+        body.first_frame = refImages[0]
+      }
+      if (safeLastFrame) {
+        body.last_frame = safeLastFrame
+      }
+      return { body, effectiveRes, effectiveRatio, effectiveMode: (refImages.length || safeLastFrame) ? 'image-to-video' : 'text-to-video' }
+    }
+
+    if (isMuse) {
+      if (opts.muteVoice) body.mute_voice = true
+      if (hasValidSeed) body.seed = Number(opts.seed)
+      if (effTaskMode === 'extend') {
+        body.previous_video = refVideos[0]
+        return { body, effectiveRes, effectiveRatio, effectiveMode: 'extend' }
+      }
+      if (safeLastFrame) {
+        if (refVideos.length || refAudios.length || refImages.length !== 1) {
+          throw new Error('Muse 2.0 首尾帧过渡模式请传入 1 张首帧图片 + 1 张尾帧图片，不要混传参考视频或音频')
+        }
+        body.first_frame = refImages[0]
+        body.last_frame = safeLastFrame
+        return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
+      }
       if (refImages.length) body.reference_images = refImages
-      return { body, effectiveRes, effectiveMode: refImages.length ? 'image-to-video' : 'text-to-video' }
+      if (refVideos.length) body.reference_videos = refVideos
+      if (refAudios.length) body.reference_audios = refAudios
+      const effectiveMode = (refVideos.length || (refImages.length && refAudios.length))
+        ? 'reference-to-video'
+        : refAudios.length
+          ? 'audio-to-video'
+          : refImages.length
+            ? 'image-to-video'
+            : 'text-to-video'
+      return { body, effectiveRes, effectiveRatio, effectiveMode }
     }
 
     if (lowerModel === 'minimax-h3') {
       const st = Number(opts.style || 0)
       if (st >= 1 && st <= 4) body.style = st
-      if (opts.seed !== undefined && opts.seed !== null && Number.isInteger(Number(opts.seed)) && Number(opts.seed) >= 0 && Number(opts.seed) <= 2147483647) {
-        body.seed = Number(opts.seed)
-      }
+      if (hasValidSeed) body.seed = Number(opts.seed)
       if (refImages.length) body.reference_images = refImages
       if (refAudios.length) body.reference_audios = refAudios
       const effectiveMode = (refImages.length && refAudios.length)
@@ -2459,7 +2624,7 @@ class BrowserRuntime implements StudioRuntime {
           : refImages.length
             ? 'image-to-video'
             : 'text-to-video'
-      return { body, effectiveRes, effectiveMode }
+      return { body, effectiveRes, effectiveRatio, effectiveMode }
     }
 
     if (isGrok) {
@@ -2476,26 +2641,35 @@ class BrowserRuntime implements StudioRuntime {
       } else if (refImages.length) {
         body.reference_images = refImages
       }
-      return { body, effectiveRes, effectiveMode: (refImages.length || safeLastFrame) ? 'image-to-video' : 'text-to-video' }
+      return { body, effectiveRes, effectiveRatio, effectiveMode: (refImages.length || safeLastFrame) ? 'image-to-video' : 'text-to-video' }
     }
 
     if (isSeedance) {
+      if (spec.supports_audio_toggle && opts.generateAudio === false) {
+        body.generate_audio = false
+      }
+      if (spec.supports_seed && hasValidSeed) {
+        body.seed = Number(opts.seed)
+      }
       if (effTaskMode === 'edit' || effTaskMode === 'extend') {
         body.task_mode = effTaskMode
-        body.references = [{ type: 'video', source: refVideos[0] }]
-        return { body, effectiveRes, effectiveMode: effTaskMode }
+        body.references = [
+          ...refImages.map((source) => ({ type: 'image', role: 'reference', source })),
+          ...refVideos.map((source) => ({ type: 'video', role: 'reference', source })),
+          ...refAudios.map((source) => ({ type: 'audio', role: 'reference', source })),
+        ]
+        return { body, effectiveRes, effectiveRatio, effectiveMode: effTaskMode }
       }
       if (safeLastFrame) {
         if (refVideos.length || refAudios.length) {
-          throw new Error('使用尾帧（last_frame）过渡控制时不能同时混传参考视频或参考音频')
+          throw new Error('Seedance 首尾帧过渡控制不能同时混传参考视频或参考音频')
         }
+        if (refImages.length !== 1) {
+          throw new Error('Seedance 使用尾帧（last_frame）过渡控制时，必须同时传入 1 张首帧图片')
+        }
+        body.first_frame = refImages[0]
         body.last_frame = safeLastFrame
-        if (refImages.length === 1) {
-          body.first_frame = refImages[0]
-        } else if (refImages.length > 1) {
-          throw new Error('Seedance 首尾帧过渡控制最多传入 1 张首帧图片 + 1 张尾帧图片')
-        }
-        return { body, effectiveRes, effectiveMode: 'image-to-video' }
+        return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
       }
       if (refVideos.length || refAudios.length) {
         body.references = [
@@ -2503,13 +2677,22 @@ class BrowserRuntime implements StudioRuntime {
           ...refVideos.map((source) => ({ type: 'video', role: 'reference', source })),
           ...refAudios.map((source) => ({ type: 'audio', role: 'reference', source })),
         ]
-        return { body, effectiveRes, effectiveMode: 'reference-to-video' }
+        return { body, effectiveRes, effectiveRatio, effectiveMode: 'reference-to-video' }
       }
       if (refImages.length) {
         body.reference_images = refImages
-        return { body, effectiveRes, effectiveMode: 'image-to-video' }
+        return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
       }
-      return { body, effectiveRes, effectiveMode: 'text-to-video' }
+      return { body, effectiveRes, effectiveRatio, effectiveMode: 'text-to-video' }
+    }
+
+    if (isHappyWan && safeLastFrame) {
+      if (refVideos.length || refAudios.length || refImages.length !== 1) {
+        throw new Error('HappyWan 首尾帧过渡控制需传入 1 张首帧图片 + 1 张尾帧图片，且不可混传参考视频或音频')
+      }
+      body.first_frame = refImages[0]
+      body.last_frame = safeLastFrame
+      return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
     }
 
     const activeModalities = (refImages.length ? 1 : 0) + (refVideos.length ? 1 : 0) + (refAudios.length ? 1 : 0)
@@ -2519,21 +2702,21 @@ class BrowserRuntime implements StudioRuntime {
         ...refVideos.map((source) => ({ type: 'video', source })),
         ...refAudios.map((source) => ({ type: 'audio', source })),
       ]
-      return { body, effectiveRes, effectiveMode: 'reference-to-video' }
+      return { body, effectiveRes, effectiveRatio, effectiveMode: 'reference-to-video' }
     }
     if (refVideos.length) {
       body.reference_videos = refVideos
-      return { body, effectiveRes, effectiveMode: 'reference-to-video' }
+      return { body, effectiveRes, effectiveRatio, effectiveMode: 'reference-to-video' }
     }
     if (refAudios.length) {
       body.reference_audios = refAudios
-      return { body, effectiveRes, effectiveMode: 'audio-to-video' }
+      return { body, effectiveRes, effectiveRatio, effectiveMode: 'audio-to-video' }
     }
     if (refImages.length) {
       body.reference_images = refImages
-      return { body, effectiveRes, effectiveMode: 'image-to-video' }
+      return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
     }
-    return { body, effectiveRes, effectiveMode: 'text-to-video' }
+    return { body, effectiveRes, effectiveRatio, effectiveMode: 'text-to-video' }
   }
 
   private parseDataUrlBlob(value: string, fallbackPrefix = 'item'): { blob: Blob; filename: string } | null {
@@ -2583,43 +2766,26 @@ class BrowserRuntime implements StudioRuntime {
     grokRefMode?: string
     style?: number
     seed?: number | null
+    generateAudio?: boolean
+    muteVoice?: boolean
+    draftTaskId?: string
   }): Promise<FormData | null> {
+    if (opts.draftTaskId) return null
+    const spec = videoModelSpec(opts.model)
+    const lowerModel = String(opts.model || '').trim().toLowerCase()
+    const isUpscale = opts.model === '视频超分' || spec.modes?.[0] === 'upscale'
+
     const allRefs = [...opts.refImages, ...opts.refVideos, ...opts.refAudios, ...(opts.lastFrame ? [opts.lastFrame] : [])]
     const hasBinaryMedia = allRefs.some((v) => {
       const s = String(v || '').trim().toLowerCase()
       return s.startsWith('data:') || s.startsWith('blob-ref:')
     })
-    if (!hasBinaryMedia) return null
-
-    const lowerModel = String(opts.model || '').toLowerCase()
-    const isSeedance = lowerModel.startsWith('seedance')
-    const isGrok = lowerModel === 'grok-imagine-video-1.5'
-    const effTaskMode = (isSeedance && ['generate', 'edit', 'extend'].includes(opts.taskMode)) ? opts.taskMode : 'generate'
-    const spec = videoModelSpec(opts.model)
-    const safeLastFrame = spec.supports_last_frame ? String(opts.lastFrame || '').trim() : ''
-    const grokRefMode = String(opts.grokRefMode || 'auto').toLowerCase()
-    const grokSingleFirst = isGrok && opts.refImages.length === 1 && !safeLastFrame && grokRefMode !== 'reference'
+    if (!isUpscale && !hasBinaryMedia) return null
 
     const form = new FormData()
     form.append('model', opts.model)
-    const cleanPrompt = String(opts.prompt || '').trim()
-    if (cleanPrompt) form.append('prompt', cleanPrompt)
-    form.append('seconds', String(opts.seconds))
-    form.append('resolution', opts.effectiveRes)
-    form.append('aspect_ratio', opts.aspectRatio)
 
-    if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
-      form.append('task_mode', effTaskMode)
-    }
-    if (lowerModel === 'minimax-h3') {
-      const st = Number(opts.style || 0)
-      if (st >= 1 && st <= 4) form.append('style', String(st))
-      if (opts.seed !== undefined && opts.seed !== null && Number.isInteger(Number(opts.seed)) && Number(opts.seed) >= 0 && Number(opts.seed) <= 2147483647) {
-        form.append('seed', String(opts.seed))
-      }
-    }
-
-    const appendMediaItem = async (field: string, val: string, prefix: string): Promise<boolean> => {
+    const appendMediaItem = async (field: string, val: string, prefix: string, requireBinary = false): Promise<boolean> => {
       const parsed = this.parseDataUrlBlob(val, prefix)
       if (parsed) {
         form.append(field, parsed.blob, parsed.filename)
@@ -2628,27 +2794,100 @@ class BrowserRuntime implements StudioRuntime {
       if (/^https?:\/\//i.test(val)) {
         try {
           const ctrl = new AbortController()
-          const timer = window.setTimeout(() => ctrl.abort(), 12000)
+          const timer = window.setTimeout(() => ctrl.abort(), requireBinary ? 45000 : 12000)
           const res = await fetch(val, { signal: ctrl.signal, credentials: 'omit' }).finally(() => window.clearTimeout(timer))
           if (res.ok) {
             const b = await res.blob()
             if (b.size > 0) {
-              const ext = (b.type.split('/')[1] || 'bin').split(';')[0].replace(/[^a-z0-9]/gi, '') || 'bin'
+              const ext = (b.type.split('/')[1] || 'mp4').split(';')[0].replace(/[^a-z0-9]/gi, '') || 'mp4'
               form.append(field, b, `${prefix}.${ext}`)
               return true
             }
           }
         } catch {}
-        if (lowerModel === 'muse-video') return false
+        if (requireBinary) return false
         form.append(field, val)
         return true
       }
       return false
     }
 
-    if (lowerModel === 'muse-video') {
+    if (isUpscale) {
+      if (!opts.refVideos.length || !(await appendMediaItem('video', opts.refVideos[0], 'source-video', true))) {
+        throw new Error('视频超分需要上传本地视频文件（远程链接因跨域无法直接读取，请先下载视频到本地后再上传超分）')
+      }
+      return form
+    }
+
+    const isSeedance = lowerModel.startsWith('seedance')
+    const isKling = lowerModel === 'kling-4.5'
+    const isMuse = lowerModel === 'muse-video'
+    const isHappyWan = lowerModel === 'happywan' || lowerModel === 'happywan-fixed'
+    const isGrok = lowerModel === 'grok-imagine-video-1.5'
+    const supportedModes = Array.isArray(spec.modes) && spec.modes.length ? spec.modes : ['generate']
+    const effTaskMode = supportedModes.includes(opts.taskMode) ? opts.taskMode : 'generate'
+    const safeLastFrame = spec.supports_last_frame ? String(opts.lastFrame || '').trim() : ''
+    const grokRefMode = String(opts.grokRefMode || 'auto').toLowerCase()
+    const grokSingleFirst = isGrok && opts.refImages.length === 1 && !safeLastFrame && grokRefMode !== 'reference'
+    const effectiveRatio = (spec.requires_auto_ratio_for_last_frame && safeLastFrame) ? 'Auto' : opts.aspectRatio
+    const hasValidSeed = opts.seed !== undefined && opts.seed !== null && Number.isInteger(Number(opts.seed)) && Number(opts.seed) >= 0 && Number(opts.seed) <= 2147483647
+
+    const cleanPrompt = String(opts.prompt || '').trim()
+    if (cleanPrompt) form.append('prompt', cleanPrompt)
+    form.append('seconds', String(opts.seconds))
+    form.append('resolution', opts.effectiveRes)
+    form.append('aspect_ratio', effectiveRatio)
+
+    if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
+      form.append('task_mode', effTaskMode)
+    }
+    if (isSeedance && spec.supports_audio_toggle && opts.generateAudio === false) {
+      form.append('generate_audio', 'false')
+    }
+    if (isSeedance && spec.supports_seed && hasValidSeed) {
+      form.append('seed', String(opts.seed))
+    }
+    if (lowerModel === 'minimax-h3') {
+      const st = Number(opts.style || 0)
+      if (st >= 1 && st <= 4) form.append('style', String(st))
+      if (hasValidSeed) form.append('seed', String(opts.seed))
+    }
+
+    if (isKling) {
+      if (opts.effectiveRes === '480p') form.append('draft', 'true')
+      form.append('generate_audio', opts.generateAudio === false ? 'false' : 'true')
+      form.append('return_last_frame', 'true')
+      if (opts.refImages.length === 1) {
+        if (!(await appendMediaItem('first_frame', opts.refImages[0], 'first-frame'))) return null
+      }
+      if (safeLastFrame) {
+        if (!(await appendMediaItem('last_frame', safeLastFrame, 'last-frame'))) return null
+      }
+      return form
+    }
+
+    if (isMuse) {
+      if (opts.muteVoice) form.append('mute_voice', 'true')
+      if (hasValidSeed) form.append('seed', String(opts.seed))
+      if (effTaskMode === 'extend') {
+        if (!(await appendMediaItem('previous_video', opts.refVideos[0], 'previous-video'))) return null
+        return form
+      }
+      if (safeLastFrame) {
+        if (opts.refImages.length === 1) {
+          if (!(await appendMediaItem('first_frame', opts.refImages[0], 'first-frame'))) return null
+        }
+        if (!(await appendMediaItem('last_frame', safeLastFrame, 'last-frame'))) return null
+        return form
+      }
       for (let i = 0; i < opts.refImages.length; i += 1) {
-        if (!(await appendMediaItem('input_reference', opts.refImages[i], `ref-image-${i + 1}`))) return null
+        if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
+      }
+      for (let i = 0; i < opts.refVideos.length; i += 1) {
+        if (!(await appendMediaItem('reference_videos', opts.refVideos[i], `ref-video-${i + 1}`))) return null
+      }
+      for (let i = 0; i < opts.refAudios.length; i += 1) {
+        if (!(await appendMediaItem('reference_audios', opts.refAudios[i], `ref-audio-${i + 1}`))) return null
       }
       return form
     }
@@ -2673,15 +2912,28 @@ class BrowserRuntime implements StudioRuntime {
     }
 
     if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
-      if (!(await appendMediaItem('reference_videos', opts.refVideos[0], 'source-video'))) return null
+      for (let i = 0; i < opts.refImages.length; i += 1) {
+        if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
+      }
+      for (let i = 0; i < opts.refVideos.length; i += 1) {
+        if (!(await appendMediaItem('reference_videos', opts.refVideos[i], `source-video-${i + 1}`))) return null
+      }
+      for (let i = 0; i < opts.refAudios.length; i += 1) {
+        if (!(await appendMediaItem('reference_audios', opts.refAudios[i], `ref-audio-${i + 1}`))) return null
+      }
       return form
     }
 
-    if (isSeedance && safeLastFrame) {
+    if ((isSeedance || isHappyWan) && safeLastFrame) {
       if (!(await appendMediaItem('last_frame', safeLastFrame, 'last-frame'))) return null
       if (opts.refImages.length === 1) {
         if (!(await appendMediaItem('first_frame', opts.refImages[0], 'first-frame'))) return null
       }
+      return form
+    }
+
+    if (lowerModel === 'gemini-omni-1.2-flash' && opts.refImages.length === 1 && !opts.refVideos.length && !opts.refAudios.length) {
+      if (!(await appendMediaItem('input_reference', opts.refImages[0], 'start-frame'))) return null
       return form
     }
 
@@ -2804,8 +3056,13 @@ class BrowserRuntime implements StudioRuntime {
     const allowedRatios = spec.ratios || ['16:9']
     const rawRatio = String(payload.aspect_ratio || allowedRatios[0] || '16:9')
     const aspectRatio = allowedRatios.includes(rawRatio) ? rawRatio : allowedRatios[0]
-    const taskMode = String(payload.task_mode || 'generate')
+    const supportedModes = Array.isArray(spec.modes) && spec.modes.length ? spec.modes : ['generate']
+    const rawTaskMode = String(payload.task_mode || (supportedModes[0] === 'upscale' ? 'upscale' : 'generate')).toLowerCase()
+    const taskMode = supportedModes.includes(rawTaskMode) ? rawTaskMode : (supportedModes[0] || 'generate')
     const h3Style = Number(payload.style || 0)
+    const generateAudio = payload.generate_audio === undefined ? true : Boolean(payload.generate_audio)
+    const muteVoice = Boolean(payload.mute_voice)
+    const draftTaskId = String(payload.draft_task_id || '').trim()
     const rawSeed = payload.seed
     const parsedSeed = (rawSeed !== undefined && rawSeed !== null && String(rawSeed).trim() !== '')
       ? Number(rawSeed)
@@ -2814,7 +3071,7 @@ class BrowserRuntime implements StudioRuntime {
       ? parsedSeed
       : null
 
-    let built: { body: Record<string, any>; effectiveRes: string; effectiveMode: string }
+    let built: { body: Record<string, any>; effectiveRes: string; effectiveRatio: string; effectiveMode: string }
     let connection: StoredConnection
     let apiKey: string
     try {
@@ -2833,6 +3090,9 @@ class BrowserRuntime implements StudioRuntime {
         grokRefMode,
         style: h3Style,
         seed: seedVal,
+        generateAudio,
+        muteVoice,
+        draftTaskId,
       })
       const resolved = await this.resolveConnection(payload.connection_id, model)
       connection = resolved.connection
@@ -2846,11 +3106,14 @@ class BrowserRuntime implements StudioRuntime {
     }
     const projectId = String(payload.project_id || await this.activeProjectId() || 'default')
     const createdAt = nowIso()
+    const fallbackJobTitle = draftTaskId
+      ? '可灵 1080P 正片转正'
+      : (built.effectiveMode === 'upscale' ? '2× 视频超分' : payload.filename)
     const job: Record<string, any> = {
       id: randomId().slice(0, 16),
       media_type: 'video',
       project_id: projectId,
-      name: deriveSmartJobTitle(prompt, payload.filename, 'video'),
+      name: deriveSmartJobTitle(prompt, fallbackJobTitle, 'video'),
       status: 'queued',
       created_at: createdAt,
       updated_at: createdAt,
@@ -2862,12 +3125,15 @@ class BrowserRuntime implements StudioRuntime {
       is_preset: Boolean(connection.is_preset),
       protocol: 'openai-video',
       mode: built.effectiveMode,
-      task_mode: model.toLowerCase().startsWith('seedance') ? taskMode : 'generate',
-      aspect_ratio: aspectRatio,
+      task_mode: taskMode,
+      aspect_ratio: built.effectiveRatio,
       resolution: built.effectiveRes,
       seconds,
       ...(h3Style >= 1 && h3Style <= 4 ? { style: h3Style } : {}),
       ...(seedVal !== null ? { seed: seedVal } : {}),
+      ...(spec.supports_audio_toggle ? { generate_audio: generateAudio } : {}),
+      ...(spec.supports_mute_voice && muteVoice ? { mute_voice: true } : {}),
+      ...(draftTaskId ? { upgraded_from_draft_id: draftTaskId } : {}),
       count: 1,
       concurrency: 1,
       progress: [],
@@ -2881,7 +3147,7 @@ class BrowserRuntime implements StudioRuntime {
       prompt,
       seconds,
       effectiveRes: built.effectiveRes,
-      aspectRatio,
+      aspectRatio: built.effectiveRatio,
       taskMode,
       refImages: refs,
       refVideos,
@@ -2890,6 +3156,9 @@ class BrowserRuntime implements StudioRuntime {
       grokRefMode,
       style: h3Style,
       seed: seedVal,
+      generateAudio,
+      muteVoice,
+      draftTaskId,
     }
     void this.runVideoJob(job.id, connection, apiKey, built.body, multipartCandidate).finally(() => this.activeJobs.delete(job.id))
     return job
@@ -2914,6 +3183,9 @@ class BrowserRuntime implements StudioRuntime {
       grokRefMode?: string
       style?: number
       seed?: number | null
+      generateAudio?: boolean
+      muteVoice?: boolean
+      draftTaskId?: string
     },
   ) {
     const started = performance.now()
@@ -2991,7 +3263,23 @@ class BrowserRuntime implements StudioRuntime {
         await this.db.put('jobs', cur)
       }
 
-      const directUrl = httpUrl(state?.video_url || state?.url || state?.output?.video_url || state?.data?.[0]?.url)
+      const directUrl = httpUrl(
+        state?.video_url
+        || state?.url
+        || state?.jm_video_url
+        || state?.download_url
+        || state?.content_url
+        || state?.output?.video_url
+        || state?.output?.url
+        || state?.data?.[0]?.url
+        || state?.data?.[0]?.video_url
+        || state?.steps?.[0]?.content?.[0]?.uri
+        || state?.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri,
+      )
+      const draftTaskId = String(state?.draft_task_id || state?.draft?.draft_task_id || '').trim()
+      const draftUpgradeExpiresAt = String(state?.draft?.upgrade_expires_at || '').trim()
+      const lastFrameUrl = httpUrl(state?.last_frame_url)
+      const actualSeconds = Math.round(Number(state?.duration_seconds || state?.usage?.seconds || state?.seconds || job.seconds || 0)) || job.seconds
       const contentEndpoint = apiUrl(connection.base_url, `/v1/videos/${encodeURIComponent(taskId)}/content`)
       const presetMode = isPresetProxyUrl(connection.base_url)
       let baseHost = ''
@@ -2999,21 +3287,26 @@ class BrowserRuntime implements StudioRuntime {
       try { if (!presetMode) baseHost = new URL(connection.base_url).host.toLowerCase() } catch {}
       try { if (directUrl) directHost = new URL(directUrl).host.toLowerCase() } catch {}
       const directNeedsAuth = Boolean(directUrl && ((baseHost && directHost === baseHost) || directUrl.includes('/v1/videos/')))
-      let dlRes: Response
+      let dlRes: Response | null = null
       if (presetMode && (!directUrl || directNeedsAuth)) {
         dlRes = await fetch(contentEndpoint, { headers: authHeaders(connection.base_url, apiKey), credentials: 'same-origin' })
       } else {
-        dlRes = await fetch(
-          directUrl || contentEndpoint,
-          {
-            headers: (!directUrl || directNeedsAuth) ? authHeaders(connection.base_url, apiKey) : {},
-            credentials: (!directUrl || directNeedsAuth) ? authCredentials(connection.base_url) : 'omit',
-          },
-        )
-        if (!dlRes.ok && directUrl && directUrl !== contentEndpoint) {
+        try {
+          dlRes = await fetch(
+            directUrl || contentEndpoint,
+            {
+              headers: (!directUrl || directNeedsAuth) ? authHeaders(connection.base_url, apiKey) : {},
+              credentials: (!directUrl || directNeedsAuth) ? authCredentials(connection.base_url) : 'omit',
+            },
+          )
+        } catch {
+          dlRes = null
+        }
+        if ((!dlRes || !dlRes.ok) && directUrl && directUrl !== contentEndpoint) {
           dlRes = await fetch(contentEndpoint, { headers: authHeaders(connection.base_url, apiKey), credentials: authCredentials(connection.base_url) })
         }
       }
+      if (!dlRes) throw new Error('下载完成视频失败，请检查网络连接后重试')
       if (!dlRes.ok) throw await responseError(dlRes)
       const blob = await dlRes.blob()
       const duration = Math.round((performance.now() - started) / 100) / 10
@@ -3035,7 +3328,10 @@ class BrowserRuntime implements StudioRuntime {
         remote_url: directUrl,
         resolution: job.resolution,
         aspect_ratio: job.aspect_ratio,
-        seconds: job.seconds,
+        seconds: actualSeconds,
+        ...(draftTaskId ? { draft_task_id: draftTaskId } : {}),
+        ...(draftUpgradeExpiresAt ? { draft_upgrade_expires_at: draftUpgradeExpiresAt } : {}),
+        ...(lastFrameUrl ? { last_frame_url: lastFrameUrl } : {}),
         connection_id: connection.id,
         connection_name: connection.name,
         duration_seconds: duration,
@@ -3046,6 +3342,10 @@ class BrowserRuntime implements StudioRuntime {
       done.status = 'completed'
       done.completed_at = nowIso()
       done.updated_at = done.completed_at
+      done.seconds = actualSeconds
+      if (draftTaskId) done.draft_task_id = draftTaskId
+      if (draftUpgradeExpiresAt) done.draft_upgrade_expires_at = draftUpgradeExpiresAt
+      if (lastFrameUrl) done.last_frame_url = lastFrameUrl
       done.result = {
         media_type: 'video',
         model: job.model,
@@ -3053,7 +3353,20 @@ class BrowserRuntime implements StudioRuntime {
         succeeded: 1,
         failed: 0,
         duration_seconds: duration,
-        videos: [{ index: 1, id: videoId, bytes: blob.size, seconds: job.seconds, resolution: job.resolution, duration_seconds: duration, remote_url: directUrl }],
+        ...(draftTaskId ? { draft_task_id: draftTaskId } : {}),
+        ...(draftUpgradeExpiresAt ? { draft_upgrade_expires_at: draftUpgradeExpiresAt } : {}),
+        ...(lastFrameUrl ? { last_frame_url: lastFrameUrl } : {}),
+        videos: [{
+          index: 1,
+          id: videoId,
+          bytes: blob.size,
+          seconds: actualSeconds,
+          resolution: job.resolution,
+          duration_seconds: duration,
+          remote_url: directUrl,
+          ...(draftTaskId ? { draft_task_id: draftTaskId } : {}),
+          ...(lastFrameUrl ? { last_frame_url: lastFrameUrl } : {}),
+        }],
         images: [],
         failures: [],
       }
@@ -4094,7 +4407,10 @@ class BrowserRuntime implements StudioRuntime {
         || (snap.keyring?.image_models || []).find((m: string) => ['gpt-image-2.6', 'gpt-image-2.5', 'gpt-image-2', 'seedream-5.5', 'nano-banana-pro'].includes(m))
         || snap.keyring?.image_models?.[0]
         || 'gpt-image-2.6'
-      const preferredVid = extra.preferredVideoModel || snap.keyring?.video_models?.[0] || 'seedance2.5'
+      const preferredVid = extra.preferredVideoModel
+        || (snap.keyring?.video_models || []).find((m: string) => ['seedance2.6-flash', 'seedance2.6', 'seedance2.5', 'kling-4.5', 'pixverse-v7', 'gemini-omni-1.2-flash', 'muse-video', 'happywan'].includes(m))
+        || snap.keyring?.video_models?.[0]
+        || 'seedance2.6-flash'
       const tools = [
         {
           type: 'function',
@@ -4172,24 +4488,26 @@ class BrowserRuntime implements StudioRuntime {
           type: 'function',
           function: {
             name: 'generate_video',
-            description: '提交视频生成、编辑或续拍延长任务（支持文生视频、参考图、首尾帧、参考视频与参考音频）',
+            description: '提交视频生成、编辑、续拍延长或 2 倍视频超分任务（支持全系 19 款视频模型：文生视频、参考图、首尾帧、参考视频与参考音频）',
             parameters: {
               type: 'object',
               properties: {
-                prompt: { type: 'string', description: '视频运镜、动作与光影提示词（Seedance 支持 @图1/@视频1/@音频1，MiniMax H3 支持 <Picture 1>/<Audio 1>）' },
-                model: { type: 'string', description: '可选视频模型 ID（如 seedance2.5、grok-imagine-video-1.5、wan-3.0、magi2、minimax-h3、muse-video）' },
-                task_mode: { type: 'string', enum: ['generate', 'edit', 'extend'], description: 'Seedance 专属模式：generate 常规生成、edit 视频编辑、extend 续拍延长（编辑/延长必须传 1 段参考视频）' },
-                seconds: { type: 'integer', description: '视频时长秒数（1-30）' },
-                resolution: { type: 'string', enum: ['480p', '720p', '768p', '1080p', '1088p', '1440p', '4k'] },
+                prompt: { type: 'string', description: '视频运镜、动作与光影提示词（Seedance 支持 @图1/@video1/@音频1，Muse 2.0 支持 @Image1/@Video1/@Audio1，MiniMax H3 支持 <Picture 1>/<Audio 1>；视频超分可省略）' },
+                model: { type: 'string', description: '可选视频模型 ID（如 seedance2.6-flash、seedance2.6、seedance2.5、kling-4.5、pixverse-v7、gemini-omni-1.2-flash、muse-video、happywan、happywan-fixed、seedance2.5-fixed、grok-imagine-video-1.5、wan-3.0、magi2、minimax-h3、视频超分）' },
+                task_mode: { type: 'string', enum: ['generate', 'edit', 'extend', 'upscale'], description: '模式：generate 常规生成、edit 视频编辑（seedance2.6*/2.5*）、extend 续拍延长（seedance2.6*/2.5/muse-video）、upscale 2倍超分（视频超分）' },
+                seconds: { type: 'integer', description: '视频时长秒数（如 4-60 秒，依模型上限自动裁剪）' },
+                resolution: { type: 'string', enum: ['360p', '480p', '720p', '768p', '1080p', '1088p', '1440p', '2k', '4k'] },
                 aspect_ratio: { type: 'string', description: '画幅比例（如 16:9、9:16、1:1、4:3、3:4、21:9）' },
                 reference_asset_ids: { type: 'array', items: { type: 'string' }, description: '工作台图片作品 ID 列表' },
                 reference_images: { type: 'array', items: { type: 'string' }, description: '公网 HTTPS 参考图片 URL 列表' },
-                reference_video_asset_ids: { type: 'array', items: { type: 'string' }, description: '工作台视频作品 ID 列表（Seedance / Wan 3.0 / MAGI-2 支持）' },
-                reference_videos: { type: 'array', items: { type: 'string' }, description: '公网 HTTPS 参考视频 URL 列表（Seedance / Wan 3.0 / MAGI-2 支持）' },
-                reference_audios: { type: 'array', items: { type: 'string' }, description: '公网 HTTPS 参考音频 URL 列表（Seedance / Wan 3.0 / MAGI-2 / MiniMax H3 支持）' },
-                last_frame: { type: 'string', description: '可选尾帧图片 HTTPS URL（seedance2.0 / seedance2.5-flash-fixed / grok-imagine-video-1.5 支持）' },
+                reference_video_asset_ids: { type: 'array', items: { type: 'string' }, description: '工作台视频作品 ID 列表（Seedance / PixVerse V7 / HappyWan / Wan 3.0 / Muse 2.0 / 视频超分支持）' },
+                reference_videos: { type: 'array', items: { type: 'string' }, description: '公网 HTTPS 参考视频 URL 列表' },
+                reference_audios: { type: 'array', items: { type: 'string' }, description: '公网 HTTPS 参考音频 URL 列表' },
+                last_frame: { type: 'string', description: '可选尾帧图片 HTTPS URL（seedance2.6*/2.5/2.0、kling-4.5、happywan*、muse-video、grok-imagine-video-1.5 支持）' },
+                generate_audio: { type: 'boolean', description: '可选：原生音频开关（kling-4.5 / seedance2.5-fixed 支持，默认 true）' },
+                mute_voice: { type: 'boolean', description: '可选：Muse 2.0 人物静音开关（保留环境音与 BGM，默认 false）' },
                 style: { type: 'integer', description: 'MiniMax H3 戏剧风格（1/2 文戏，3/4 武戏）' },
-                seed: { type: 'integer', description: 'MiniMax H3 随机种子（0-2147483647）' },
+                seed: { type: 'integer', description: '随机种子（0-2147483647）' },
               },
               required: ['prompt'],
             },
@@ -4631,7 +4949,7 @@ class BrowserRuntime implements StudioRuntime {
             } catch (e: any) {
               out = { error: String(e?.message || e) }
             }
-          } else if (fnName === 'generate_video' && (args.prompt || args.reference_asset_ids?.length || args.reference_images?.length)) {
+          } else if (fnName === 'generate_video' && (args.prompt || args.reference_asset_ids?.length || args.reference_images?.length || args.reference_video_asset_ids?.length || args.reference_videos?.length)) {
             try {
               const latestUser = [...(session.messages || [])].reverse().find((m: any) => m.role === 'user')
               const rawAttached = Array.isArray(extra.attachedAssets) && extra.attachedAssets.length
@@ -4645,10 +4963,12 @@ class BrowserRuntime implements StudioRuntime {
                 if (rec?.media_type === 'video') autoVidIds.push(aid)
                 else if (rec) autoImgIds.push(aid)
               }
-              const finalVidImgIds = args.use_reference_images === false
+              const targetVidModel = String(args.model || preferredVid)
+              const isUpscaleVid = targetVidModel === '视频超分'
+              const finalVidImgIds = (args.use_reference_images === false || isUpscaleVid)
                 ? []
                 : (Array.isArray(args.reference_asset_ids) ? args.reference_asset_ids : autoImgIds)
-              const finalVidRefUrls = args.use_reference_images === false
+              const finalVidRefUrls = (args.use_reference_images === false || isUpscaleVid)
                 ? []
                 : (Array.isArray(args.reference_images) ? args.reference_images : [])
               const finalVidAssetIds = Array.isArray(args.reference_video_asset_ids)
@@ -4658,7 +4978,7 @@ class BrowserRuntime implements StudioRuntime {
               const job = await this.createJob({
                 media_type: 'video',
                 ...(args.connection_id ? { connection_id: args.connection_id } : (extra.preferredVideoConn ? { connection_id: extra.preferredVideoConn } : {})),
-                model: args.model || preferredVid,
+                model: targetVidModel,
                 prompt: args.prompt || '',
                 seconds: Number(args.seconds) || 5,
                 resolution: args.resolution || '720p',
@@ -4670,6 +4990,8 @@ class BrowserRuntime implements StudioRuntime {
                 ...(Array.isArray(args.reference_videos) ? { reference_videos: args.reference_videos } : {}),
                 ...(Array.isArray(args.reference_audios) ? { reference_audios: args.reference_audios } : {}),
                 ...(args.last_frame ? { last_frame: args.last_frame } : {}),
+                ...(typeof args.generate_audio === 'boolean' ? { generate_audio: args.generate_audio } : {}),
+                ...(typeof args.mute_voice === 'boolean' ? { mute_voice: args.mute_voice } : {}),
                 ...(args.style ? { style: Number(args.style) } : {}),
                 ...(args.seed !== undefined && args.seed !== null ? { seed: Number(args.seed) } : {}),
               })

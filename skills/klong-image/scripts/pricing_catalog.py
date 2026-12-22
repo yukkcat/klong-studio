@@ -17,9 +17,67 @@ from connection_store import CACHE_DIR, DEFAULT_BASE_URL, validate_base_url
 PRICING_CACHE_PATH = CACHE_DIR / "pricing-cache.json"
 PRICING_CACHE_TTL_SECONDS = 3600
 PRICING_MAX_BYTES = 8 * 1024 * 1024
-MODEL_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,119}$")
+MODEL_ID_PATTERN = re.compile(r"^[a-z0-9\u4e00-\u9fff][a-z0-9._\-\u4e00-\u9fff]{0,119}$")
+
+VIDEO_FAMILY_PREFIXES = (
+    "seedance",
+    "grok-imagine-video",
+    "wan-",
+    "happywan",
+    "magi",
+    "minimax-h",
+    "muse-video",
+    "pixverse",
+    "gemini-omni-",
+    "sora",
+    "veo",
+    "kling",
+    "vidu",
+    "视频超分",
+    "video-upscale",
+)
 
 BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
+    "seedance2.6": {
+        "label": "Seedance 2.6",
+        "resolutions": ["720p", "1080p", "4k"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 4,
+        "max_seconds": 30,
+        "default_seconds": 5,
+        "modes": ["generate", "edit", "extend"],
+        "supports_reference_images": True,
+        "max_reference_images": 30,
+        "supports_reference_videos": True,
+        "max_reference_videos": 10,
+        "supports_reference_audios": True,
+        "max_reference_audios": 10,
+        "max_total_references": 50,
+        "supports_last_frame": True,
+        "allow_multimodal_in_edit": True,
+        "cap_ref_video_res_720p": False,
+        "billing": "per_second",
+    },
+    "seedance2.6-flash": {
+        "label": "Seedance 2.6 Flash",
+        "resolutions": ["720p", "1080p"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 4,
+        "max_seconds": 30,
+        "default_seconds": 5,
+        "modes": ["generate", "edit", "extend"],
+        "supports_reference_images": True,
+        "max_reference_images": 10,
+        "supports_reference_videos": True,
+        "max_reference_videos": 5,
+        "supports_reference_audios": True,
+        "max_reference_audios": 5,
+        "max_total_references": 20,
+        "supports_last_frame": True,
+        "allow_multimodal_in_edit": True,
+        "cap_ref_video_res_720p": False,
+        "billing": "per_second",
+    },
     "seedance2.5": {
         "label": "Seedance 2.5",
         "resolutions": ["480p", "720p", "1080p", "4k"],
@@ -35,6 +93,8 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "supports_reference_audios": True,
         "max_reference_audios": 10,
         "max_total_references": 50,
+        "supports_last_frame": True,
+        "cap_ref_video_res_720p": True,
         "billing": "per_second",
     },
     "seedance2.5-flash": {
@@ -44,7 +104,25 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "min_seconds": 4,
         "max_seconds": 30,
         "default_seconds": 5,
-        "modes": ["generate", "edit", "extend"],
+        "modes": ["generate", "edit"],
+        "supports_reference_images": True,
+        "max_reference_images": 30,
+        "supports_reference_videos": True,
+        "max_reference_videos": 5,
+        "supports_reference_audios": True,
+        "max_reference_audios": 10,
+        "max_total_references": 40,
+        "cap_ref_video_res_720p": True,
+        "billing": "per_second",
+    },
+    "seedance2.5-fixed": {
+        "label": "Seedance 2.5 Fixed",
+        "resolutions": ["720p"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 4,
+        "max_seconds": 30,
+        "default_seconds": 5,
+        "modes": ["generate"],
         "supports_reference_images": True,
         "max_reference_images": 30,
         "supports_reference_videos": True,
@@ -52,24 +130,8 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "supports_reference_audios": True,
         "max_reference_audios": 10,
         "max_total_references": 50,
-        "billing": "per_second",
-    },
-    "seedance2.5-flash-fixed": {
-        "label": "Seedance 2.5 Flash Fixed",
-        "resolutions": ["720p"],
-        "ratios": ["16:9", "9:16", "4:3", "3:4", "1:1"],
-        "min_seconds": 4,
-        "max_seconds": 30,
-        "default_seconds": 5,
-        "modes": ["generate", "edit", "extend"],
-        "supports_reference_images": True,
-        "max_reference_images": 10,
-        "supports_reference_videos": True,
-        "max_reference_videos": 5,
-        "supports_reference_audios": True,
-        "max_reference_audios": 5,
-        "max_total_references": 20,
-        "supports_last_frame": True,
+        "supports_audio_toggle": True,
+        "supports_seed": True,
         "billing": "per_request",
     },
     "seedance2.0": {
@@ -79,7 +141,7 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "min_seconds": 4,
         "max_seconds": 15,
         "default_seconds": 5,
-        "modes": ["generate", "edit", "extend"],
+        "modes": ["generate"],
         "supports_reference_images": True,
         "max_reference_images": 9,
         "supports_reference_videos": True,
@@ -88,6 +150,8 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "max_reference_audios": 3,
         "max_total_references": 12,
         "supports_last_frame": True,
+        "cap_ref_video_res_720p": True,
+        "requires_auto_ratio_for_last_frame": True,
         "billing": "per_second",
     },
     "seedance2.0-fast": {
@@ -97,7 +161,7 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "min_seconds": 4,
         "max_seconds": 15,
         "default_seconds": 5,
-        "modes": ["generate", "edit", "extend"],
+        "modes": ["generate"],
         "supports_reference_images": True,
         "max_reference_images": 9,
         "supports_reference_videos": True,
@@ -105,6 +169,7 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "supports_reference_audios": True,
         "max_reference_audios": 3,
         "max_total_references": 12,
+        "cap_ref_video_res_720p": True,
         "billing": "per_second",
     },
     "seedance2.0-mini": {
@@ -114,7 +179,7 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "min_seconds": 4,
         "max_seconds": 15,
         "default_seconds": 5,
-        "modes": ["generate", "edit", "extend"],
+        "modes": ["generate"],
         "supports_reference_images": True,
         "max_reference_images": 9,
         "supports_reference_videos": True,
@@ -122,75 +187,100 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "supports_reference_audios": True,
         "max_reference_audios": 3,
         "max_total_references": 12,
+        "cap_ref_video_res_720p": True,
         "billing": "per_second",
     },
-    "seedance2.0-fixed": {
-        "label": "Seedance 2.0 Fixed",
-        "resolutions": ["480p", "720p"],
+    "kling-4.5": {
+        "label": "Kling 4.5",
+        "resolutions": ["1080p", "480p"],
         "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
         "min_seconds": 4,
-        "max_seconds": 15,
-        "default_seconds": 5,
-        "modes": ["generate", "edit", "extend"],
-        "supports_reference_images": True,
-        "max_reference_images": 9,
-        "supports_reference_videos": True,
-        "max_reference_videos": 3,
-        "supports_reference_audios": True,
-        "max_reference_audios": 3,
-        "max_total_references": 12,
-        "supports_last_frame": True,
-        "billing": "per_request",
-    },
-    "seedance2.0-fast-fixed": {
-        "label": "Seedance 2.0 Fast Fixed",
-        "resolutions": ["480p", "720p"],
-        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
-        "min_seconds": 4,
-        "max_seconds": 15,
-        "default_seconds": 5,
-        "modes": ["generate", "edit", "extend"],
-        "supports_reference_images": True,
-        "max_reference_images": 9,
-        "supports_reference_videos": True,
-        "max_reference_videos": 3,
-        "supports_reference_audios": True,
-        "max_reference_audios": 3,
-        "max_total_references": 12,
-        "billing": "per_request",
-    },
-    "happywan": {
-        "label": "HappyWan",
-        "resolutions": ["480p", "720p", "1080p"],
-        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
-        "min_seconds": 2,
-        "max_seconds": 30,
+        "max_seconds": 45,
         "default_seconds": 5,
         "modes": ["generate"],
         "supports_reference_images": True,
-        "max_reference_images": 10,
+        "max_reference_images": 1,
+        "supports_reference_videos": False,
+        "max_reference_videos": 0,
+        "supports_reference_audios": False,
+        "max_reference_audios": 0,
+        "max_total_references": 1,
+        "supports_last_frame": True,
+        "supports_audio_toggle": True,
+        "supports_draft_upgrade": True,
+        "first_frame_only_for_single_image": True,
+        "billing": "per_second",
+    },
+    "pixverse-v7": {
+        "label": "PixVerse V7",
+        "resolutions": ["480p", "720p", "1080p", "2k"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 4,
+        "max_seconds": 60,
+        "default_seconds": 5,
+        "modes": ["generate"],
+        "supports_reference_images": True,
+        "max_reference_images": 30,
         "supports_reference_videos": True,
         "max_reference_videos": 5,
         "supports_reference_audios": True,
         "max_reference_audios": 5,
-        "max_total_references": 20,
+        "max_total_references": 40,
+        "supports_last_frame": False,
+        "billing": "per_second",
+    },
+    "gemini-omni-1.2-flash": {
+        "label": "Gemini Omni 1.2 Flash",
+        "resolutions": ["360p", "720p", "1080p", "4k"],
+        "ratios": ["16:9", "9:16"],
+        "min_seconds": 3,
+        "max_seconds": 15,
+        "default_seconds": 5,
+        "modes": ["generate"],
+        "supports_reference_images": True,
+        "max_reference_images": 7,
+        "supports_reference_videos": False,
+        "max_reference_videos": 0,
+        "supports_reference_audios": False,
+        "max_reference_audios": 0,
+        "max_total_references": 7,
+        "supports_last_frame": False,
+        "billing": "per_second",
+    },
+    "happywan": {
+        "label": "HappyWan 45s",
+        "resolutions": ["480p", "720p", "1080p"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 4,
+        "max_seconds": 45,
+        "default_seconds": 5,
+        "modes": ["generate"],
+        "supports_reference_images": True,
+        "max_reference_images": 50,
+        "supports_reference_videos": True,
+        "max_reference_videos": 10,
+        "supports_reference_audios": True,
+        "max_reference_audios": 10,
+        "max_total_references": 70,
+        "supports_last_frame": True,
         "billing": "per_second",
     },
     "happywan-fixed": {
-        "label": "HappyWan Fixed",
-        "resolutions": ["480p", "720p", "1080p"],
+        "label": "HappyWan 45s Fixed",
+        "resolutions": ["720p", "480p", "1080p"],
         "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
-        "min_seconds": 2,
-        "max_seconds": 30,
+        "min_seconds": 4,
+        "max_seconds": 45,
         "default_seconds": 5,
         "modes": ["generate"],
         "supports_reference_images": True,
-        "max_reference_images": 10,
+        "max_reference_images": 50,
         "supports_reference_videos": True,
-        "max_reference_videos": 5,
+        "max_reference_videos": 10,
         "supports_reference_audios": True,
-        "max_reference_audios": 5,
-        "max_total_references": 20,
+        "max_reference_audios": 10,
+        "max_total_references": 70,
+        "supports_last_frame": True,
         "billing": "per_request",
     },
     "grok-imagine-video-1.5": {
@@ -231,18 +321,18 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
     "magi2": {
         "label": "MAGI-2",
         "resolutions": ["1080p"],
-        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4"],
         "min_seconds": 4,
         "max_seconds": 30,
         "default_seconds": 5,
         "modes": ["generate"],
         "supports_reference_images": True,
         "max_reference_images": 10,
-        "supports_reference_videos": True,
-        "max_reference_videos": 5,
+        "supports_reference_videos": False,
+        "max_reference_videos": 0,
         "supports_reference_audios": True,
         "max_reference_audios": 5,
-        "max_total_references": 20,
+        "max_total_references": 15,
         "billing": "per_request",
     },
     "minimax-h3": {
@@ -265,21 +355,41 @@ BUILTIN_VIDEO_SPECS: dict[str, dict[str, Any]] = {
         "billing": "per_second",
     },
     "muse-video": {
-        "label": "Muse Video",
-        "resolutions": ["720p", "1080p"],
-        "ratios": ["16:9", "9:16"],
-        "min_seconds": 1,
+        "label": "Muse 2.0 Video",
+        "resolutions": ["720p"],
+        "ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "min_seconds": 4,
         "max_seconds": 30,
-        "default_seconds": 6,
-        "modes": ["generate"],
+        "default_seconds": 4,
+        "modes": ["generate", "extend"],
         "supports_reference_images": True,
-        "max_reference_images": 10,
-        "supports_reference_videos": False,
-        "max_reference_videos": 0,
+        "max_reference_images": 20,
+        "supports_reference_videos": True,
+        "max_reference_videos": 5,
+        "supports_reference_audios": True,
+        "max_reference_audios": 5,
+        "max_total_references": 30,
+        "supports_last_frame": True,
+        "supports_mute_voice": True,
+        "supports_seed": True,
+        "billing": "per_second",
+    },
+    "视频超分": {
+        "label": "2× 视频超分",
+        "resolutions": ["2x"],
+        "ratios": ["16:9"],
+        "min_seconds": 1,
+        "max_seconds": 300,
+        "default_seconds": 5,
+        "modes": ["upscale"],
+        "supports_reference_images": False,
+        "max_reference_images": 0,
+        "supports_reference_videos": True,
+        "max_reference_videos": 1,
         "supports_reference_audios": False,
         "max_reference_audios": 0,
-        "max_total_references": 10,
-        "billing": "per_request",
+        "max_total_references": 1,
+        "billing": "per_second",
     },
 }
 
@@ -293,14 +403,11 @@ def fallback_model_kind(model_id: object) -> str | None:
     model = _clean(model_id).lower()
     if not MODEL_ID_PATTERN.fullmatch(model):
         return None
-    if model in BUILTIN_VIDEO_SPECS or any(
-        model.startswith(prefix)
-        for prefix in ("seedance", "grok-imagine-video", "wan-", "magi", "minimax-h", "muse-video", "sora", "veo", "kling", "vidu")
-    ):
+    if model in BUILTIN_VIDEO_SPECS or any(model.startswith(prefix) for prefix in VIDEO_FAMILY_PREFIXES):
         return "video"
     if model.startswith("gpt-image-") and "-codex" not in model:
         return "image"
-    if model.startswith(("nano-banana", "nana-banana", "seedream", "grok-imagine-image")):
+    if model.startswith(("nano-banana", "nana-banana", "seedream", "grok-imagine-image", "midjourney", "mj-")):
         return "image"
     if model.startswith("gemini-") and ("image" in model or "banana" in model):
         return "image"
@@ -313,7 +420,7 @@ def fallback_image_protocol(model_id: object) -> str | None:
         return None
     if model.startswith("gpt-image-") and "-codex" not in model:
         return "openai"
-    if model.startswith(("nano-banana", "nana-banana", "seedream", "grok-imagine-image")):
+    if model.startswith(("nano-banana", "nana-banana", "seedream", "grok-imagine-image", "midjourney", "mj-")):
         return "openai"
     if model.startswith("gemini-") and ("image" in model or "banana" in model):
         return "gemini"
@@ -324,14 +431,36 @@ def video_model_spec(model_id: object) -> dict[str, Any]:
     model = _clean(model_id).lower()
     if model in BUILTIN_VIDEO_SPECS:
         return dict(BUILTIN_VIDEO_SPECS[model])
+    if model.startswith("seedance2.6-flash"):
+        return dict(BUILTIN_VIDEO_SPECS["seedance2.6-flash"])
+    if model.startswith("seedance2.6"):
+        return dict(BUILTIN_VIDEO_SPECS["seedance2.6"])
+    if model.startswith("seedance2.5") and model.endswith("-fixed"):
+        return dict(BUILTIN_VIDEO_SPECS["seedance2.5-fixed"])
+    if model.startswith("seedance2.5-flash"):
+        return dict(BUILTIN_VIDEO_SPECS["seedance2.5-flash"])
     if model.startswith("seedance2.5"):
         return dict(BUILTIN_VIDEO_SPECS["seedance2.5"])
     if model.startswith("seedance"):
         return dict(BUILTIN_VIDEO_SPECS["seedance2.0"])
+    if model.startswith("kling"):
+        return dict(BUILTIN_VIDEO_SPECS["kling-4.5"])
+    if model.startswith("pixverse"):
+        return dict(BUILTIN_VIDEO_SPECS["pixverse-v7"])
+    if model.startswith("gemini-omni-"):
+        return dict(BUILTIN_VIDEO_SPECS["gemini-omni-1.2-flash"])
+    if model.startswith("happywan") and model.endswith("-fixed"):
+        return dict(BUILTIN_VIDEO_SPECS["happywan-fixed"])
+    if model.startswith("happywan"):
+        return dict(BUILTIN_VIDEO_SPECS["happywan"])
     if model.startswith("grok-imagine-video"):
         return dict(BUILTIN_VIDEO_SPECS["grok-imagine-video-1.5"])
     if model.startswith("wan-"):
         return dict(BUILTIN_VIDEO_SPECS["wan-3.0"])
+    if model.startswith("muse-video"):
+        return dict(BUILTIN_VIDEO_SPECS["muse-video"])
+    if model == "video-upscale" or "视频超分" in model:
+        return dict(BUILTIN_VIDEO_SPECS["视频超分"])
     return {
         "label": _clean(model_id) or "Video Model",
         "resolutions": ["480p", "720p", "1080p"],

@@ -541,6 +541,7 @@ export function estimateVideoJobCost(opts: {
   resolution: string
   seconds: number
   inputImageCount?: number
+  hasRefVideo?: boolean
   refVideoSeconds?: number
   hasUnknownRefVideoDuration?: boolean
   connection?: PricingConnectionLike | null
@@ -555,13 +556,41 @@ export function estimateVideoJobCost(opts: {
   }
   const modelKey = String(opts.model || '').trim().toLowerCase()
   const entry = opts.catalog?.models.get(modelKey)
+  const refVidSec = Math.max(0, Number(opts.refVideoSeconds) || 0)
+
+  if (modelKey === '视频超分' || modelKey === 'video-upscale') {
+    if (!(refVidSec > 0)) {
+      return {
+        kind: 'min_plus',
+        minUsd: 0.05,
+        maxUsd: 0.05,
+        ctaSuffix: '消耗 $0.05/秒',
+        tooltip: '按待超分原视频实测时长 × $0.05/秒 结算（2倍画质增强并保留原音轨）',
+      }
+    }
+    if (!entry) {
+      const est = Math.max(1, Math.round(refVidSec)) * 0.05
+      const amt = formatUsdAmount(est)
+      return {
+        kind: 'exact',
+        minUsd: est,
+        maxUsd: est,
+        ctaSuffix: `消耗 ${amt}`,
+        tooltip: `原视频约 ${Math.max(1, Math.round(refVidSec))}s，2倍超分预计消耗 ${amt}`,
+      }
+    }
+  }
+
   if (!entry) {
     return { kind: 'unknown', ctaSuffix: '', tooltip: '' }
   }
 
-  const seconds = Math.max(1, Number(opts.seconds) || 5)
+  const isUpscale = modelKey === '视频超分' || modelKey === 'video-upscale'
+  const seconds = isUpscale
+    ? Math.max(1, Math.round(refVidSec) || 1)
+    : Math.max(1, Number(opts.seconds) || 5)
   const res = String(opts.resolution || '720p').trim().toLowerCase()
-  const refVidSec = Math.max(0, Number(opts.refVideoSeconds) || 0)
+  const hasAnyRefVid = Boolean(opts.hasRefVideo || refVidSec > 0 || opts.hasUnknownRefVideoDuration)
 
   const ctx: EvalContext = {
     facts: {
@@ -571,7 +600,8 @@ export function estimateVideoJobCost(opts: {
       input_images: Math.max(0, Number(opts.inputImageCount) || 0),
       video_ref_seconds: refVidSec,
       input_video_seconds: refVidSec,
-      video_input: refVidSec > 0 || opts.hasUnknownRefVideoDuration ? 'video' : 'none',
+      video_ref: hasAnyRefVid ? 'with_video' : 'none',
+      video_input: hasAnyRefVid ? 'video' : 'none',
       generate_audio: true,
       moderated: false,
       tokens: estimateSeedanceTokens(seconds, res),

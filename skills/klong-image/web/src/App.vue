@@ -1810,7 +1810,7 @@
           </div>
 
           <aside class="ka-control-card" aria-label="视频控制栏">
-            <div class="ka-field">
+            <div v-if="!isVideoUpscaleMode" class="ka-field">
               <div class="ka-label" style="flex-wrap: wrap; gap: 6px">
                 <span>运镜与动作描述</span>
                 <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap">
@@ -1848,9 +1848,9 @@
                 :can-pick-gallery-video="allVideoAssets.length > 0 && ((isSeedanceEditOrExtend && totalVideoRefVideos < 1) || (!isSeedanceEditOrExtend && Boolean(currentVideoSpec.supports_reference_videos) && !videoLastFramePreview && totalVideoRefVideos < maxVideoRefVideos && totalVideoAllRefs < maxTotalVideoRefs))"
                 :can-upload-audio="!isSeedanceEditOrExtend && Boolean(currentVideoSpec.supports_reference_audios) && !videoLastFramePreview && totalVideoRefAudios < maxVideoRefAudios && totalVideoAllRefs < maxTotalVideoRefs"
                 :syntax-mode="videoForm.model.toLowerCase() === 'minimax-h3' ? 'minimax' : 'at'"
-                :placeholder="isSeedanceEditOrExtend
-                  ? (videoForm.task_mode === 'extend' ? '描述从原视频结尾自然顺延的动作、镜头走向与氛围；输入 @ 关联 @视频1… (Cmd/Ctrl + Enter 生成)' : '描述对原视频画面的改写编辑要求；输入 @ 关联 @视频1…')
-                  : (isGrokSingleFirstFrame ? '描述运镜与动作（Grok 首帧模式可留空直接生成）…' : '描述主体动作与镜头运动；输入 @ 可直接关联 @图1 / @视频1 / @音频1… (Cmd/Ctrl + Enter 生成)')"
+                :placeholder="isVideoEditOrExtend
+                  ? (videoForm.task_mode === 'extend' ? `描述从原视频结尾自然顺延的动作、镜头走向与氛围；输入 @ 关联 ${formatVideoClipTag(1)}… (Cmd/Ctrl + Enter 生成)` : `描述对原视频画面的改写编辑要求；输入 @ 关联 ${formatVideoClipTag(1)}…`)
+                  : (isGrokSingleFirstFrame ? '描述运镜与动作（Grok 首帧模式可留空直接生成）…' : `描述主体动作与镜头运动；输入 @ 可直接关联 ${formatVideoImgTag(1)} / ${formatVideoClipTag(1)}… (Cmd/Ctrl + Enter 生成)`)"
                 @submit="!isVideoSubmitLocked && canSubmitVideo && createVideoJob()"
                 @request-upload-image="onVideoMentionRequestUploadImage"
                 @request-pick-gallery-image="onVideoMentionRequestPickImage"
@@ -1894,8 +1894,83 @@
               />
             </div>
 
-            <!-- Dedicated single-video source panel for Seedance edit / extend -->
-            <template v-if="isSeedanceEditOrExtend">
+            <!-- Dedicated 2x Video Upscale source panel -->
+            <template v-if="isVideoUpscaleMode">
+              <div class="ka-field" style="padding: 11px 12px; border-radius: 13px; background: var(--st-inset); border: 1px solid var(--st-border); gap: 9px">
+                <div class="ka-label">
+                  <span>待超分源视频 ({{ Math.min(1, totalVideoRefVideos) }}/1 必选)</span>
+                  <div style="display: inline-flex; align-items: center; gap: 10px">
+                    <button v-if="allVideoAssets.length" type="button" class="ka-link" @click="videoVideoAssetPickerOpen = !videoVideoAssetPickerOpen">
+                      {{ videoVideoAssetPickerOpen ? '收起作品' : '作品选视频' }}
+                    </button>
+                  </div>
+                </div>
+                <input ref="videoRefVideoInput" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" style="display: none" @change="onVideoRefVideoPick" />
+                <div class="ka-ref-grid">
+                  <div
+                    v-for="clip in videoClipQueue.slice(0, 1)"
+                    :key="clip.id"
+                    class="ka-ref-tile is-ordered"
+                    :title="clip.name"
+                  >
+                    <video
+                      v-if="clip.previewUrl"
+                      :src="clip.previewUrl"
+                      muted
+                      playsinline
+                      preload="metadata"
+                      style="width: 100%; height: 100%; object-fit: cover"
+                    ></video>
+                    <div v-else style="width: 100%; height: 100%; display: grid; place-items: center; color: var(--st-text-2)">
+                      <Icon icon="lucide:film" width="16" height="16" />
+                    </div>
+                    <span class="ka-ref-idx-badge" style="cursor: default">
+                      {{ clip.durationSeconds ? `${Math.round(clip.durationSeconds)}s` : '2×超分' }}
+                    </span>
+                    <button type="button" class="ka-ref-del" @click.stop="removeVideoClipItem(clip.id)">
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </div>
+                  <button
+                    v-if="totalVideoRefVideos < 1"
+                    type="button"
+                    class="ka-ref-dash is-ordered"
+                    title="上传本地待超分视频 (.mp4 / .mov / .webm，最大 200MB)"
+                    @click="videoRefVideoInput?.click()"
+                  >
+                    <Icon icon="lucide:upload" width="17" height="17" />
+                  </button>
+                </div>
+                <div v-if="videoVideoAssetPickerOpen && allVideoAssets.length" style="padding: 8px; background: var(--st-bg); border-radius: 10px; display: flex; flex-direction: column; gap: 7px">
+                  <div class="ka-picker-scope-bar" style="align-self: flex-start">
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'current' }" @click="refPickerScope = 'current'">当前文件夹</button>
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'starred' }" @click="refPickerScope = 'starred'">星标常用</button>
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部文件夹</button>
+                  </div>
+                  <div v-if="scopedPickerVideos.length" class="ka-ref-grid">
+                    <div
+                      v-for="vid in scopedPickerVideos.slice(0, 12)"
+                      :key="vid.id"
+                      role="button"
+                      tabindex="0"
+                      class="ka-ref-tile ka-picker-tile"
+                      style="width: 54px; height: 40px"
+                      :title="`选用「${vid.name}」进行 2 倍超分`"
+                      @click="pickGalleryVideoForRef(vid, true)"
+                      @keydown.enter.prevent="pickGalleryVideoForRef(vid, true)"
+                    >
+                      <video :src="vid.url" muted playsinline preload="metadata" style="width: 100%; height: 100%; object-fit: cover"></video>
+                    </div>
+                  </div>
+                </div>
+                <small style="font-size: 11.5px; color: var(--st-text-3); line-height: 1.5">
+                  将输入视频宽高精确放大 <strong>2×</strong>（如 720P 升至 1440P、1080P 升至 4K），完整保留原视频音轨；支持最大 200MB 本地直传，按实测时长 $0.05/秒结算。
+                </small>
+              </div>
+            </template>
+
+            <!-- Dedicated single-video source panel for Seedance 2.5 / Muse 2.0 single-video edit or extend -->
+            <template v-else-if="isSeedanceEditOrExtend">
               <div class="ka-field" style="padding: 10px 12px; border-radius: 12px; background: var(--st-inset); border: 1px solid var(--st-border); gap: 8px">
                 <div class="ka-label">
                   <span>原视频素材 ({{ Math.min(1, totalVideoRefVideos) }}/1 必填)</span>
@@ -1981,7 +2056,13 @@
                   <button type="button" class="ka-btn sm" style="height: 30px; flex-shrink: 0" @click="addVideoRefVideoUrl(true)">填入</button>
                 </div>
                 <small style="font-size: 11.5px; color: var(--st-text-3); line-height: 1.45">
-                  {{ videoForm.task_mode === 'extend' ? '续拍延长：仅传 1 段原视频（不可混传图片/音频），按下方时长从结尾续拍，清晰度最高 720p。' : '视频编辑：仅传 1 段原视频（不可混传图片/音频），建议时长填原片秒数，清晰度最高 720p。' }}
+                  {{
+                    videoForm.model.toLowerCase() === 'muse-video'
+                      ? 'Muse 2.0 续拍延长：传入 1 段源视频，按下方时长在结尾无缝续写（720p 原生音画，$0.05/秒）。'
+                      : (videoForm.task_mode === 'extend'
+                          ? 'Seedance 2.5 续拍延长：仅传 1 段源视频从结尾续拍，最高 720p（如需 1080P/4K 或混搭图/音请切至 seedance2.6）。'
+                          : 'Seedance 2.5 视频编辑：仅传 1 段源视频改写画面，最高 720p（如需 1080P/4K 或混搭图/音请切至 seedance2.6）。')
+                  }}
                 </small>
               </div>
             </template>
@@ -2203,10 +2284,10 @@
                     <button
                       type="button"
                       class="ka-ref-idx-badge"
-                      :title="`点击在提示词插入 @视频${cIdx + 1}`"
-                      @click.stop="insertVideoRefTag(`@视频${cIdx + 1}`)"
+                      :title="`点击在提示词插入 ${formatVideoClipTag(cIdx + 1)}`"
+                      @click.stop="insertVideoRefTag(formatVideoClipTag(cIdx + 1))"
                     >
-                      @视频{{ cIdx + 1 }}
+                      {{ formatVideoClipTag(cIdx + 1) }}
                     </button>
                     <button type="button" class="ka-ref-del" title="移除此参考视频" @click.stop="removeVideoClipItem(clip.id)">
                       <Icon icon="lucide:x" width="10" height="10" />
@@ -2347,21 +2428,55 @@
                 v-if="!currentVideoSpec.supports_reference_videos && videoForm.model"
                 style="font-size: 11.5px; color: var(--st-text-3); margin-top: -4px; line-height: 1.4"
               >
-                当前模型不支持参考视频；切换 Seedance / Wan 3.0 / MAGI-2 可上传参考视频{{ currentVideoSpec.supports_reference_audios ? '' : '与音频' }}。
+                当前模型不支持参考视频；切换 Seedance 2.6 / PixVerse V7 / HappyWan / Wan 3.0 / Muse 2.0 可上传参考视频{{ currentVideoSpec.supports_reference_audios ? '' : '与音频' }}。
               </small>
             </template>
 
-            <div v-if="videoForm.model.toLowerCase() === 'minimax-h3'" class="ka-field">
-              <div class="ka-label"><span>镜头戏剧风格</span></div>
+            <div v-if="!isVideoUpscaleMode && currentVideoSpec.supports_audio_toggle" class="ka-field">
+              <div class="ka-label">
+                <span>原生音轨输出</span>
+                <small v-if="videoForm.model.toLowerCase() === 'kling-4.5' && videoForm.resolution === '480p'" style="font-weight: 400; color: var(--st-ok)">
+                  样片完成后支持一键升格 1080P 正片
+                </small>
+              </div>
               <SegmentedTabs
-                v-model="videoForm.style"
-                :options="minimaxStyleOptions"
+                :model-value="videoForm.generate_audio ? 'on' : 'off'"
+                :options="videoAudioToggleOptions"
                 variant="capsule"
                 size="sm"
                 block
-                aria-label="MiniMax H3 风格"
+                aria-label="原生音轨开关"
+                @update:model-value="videoForm.generate_audio = $event === 'on'"
               />
-              <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px">
+            </div>
+
+            <div v-if="!isVideoUpscaleMode && currentVideoSpec.supports_mute_voice" class="ka-field">
+              <div class="ka-label"><span>人声配音与音效 (Muse 2.0)</span></div>
+              <SegmentedTabs
+                :model-value="videoForm.mute_voice ? 'mute' : 'full'"
+                :options="museVoiceToggleOptions"
+                variant="capsule"
+                size="sm"
+                block
+                aria-label="Muse 2.0 人声控制"
+                @update:model-value="videoForm.mute_voice = $event === 'mute'"
+              />
+            </div>
+
+            <div v-if="!isVideoUpscaleMode && (videoForm.model.toLowerCase() === 'minimax-h3' || currentVideoSpec.supports_seed)" class="ka-field">
+              <template v-if="videoForm.model.toLowerCase() === 'minimax-h3'">
+                <div class="ka-label"><span>镜头戏剧风格</span></div>
+                <SegmentedTabs
+                  v-model="videoForm.style"
+                  :options="minimaxStyleOptions"
+                  variant="capsule"
+                  size="sm"
+                  block
+                  aria-label="MiniMax H3 风格"
+                />
+              </template>
+              <div v-else class="ka-label"><span>固定随机种子 (可选)</span></div>
+              <div style="display: flex; align-items: center; gap: 6px; margin-top: 2px">
                 <input
                   v-model="videoForm.seed"
                   type="number"
@@ -2392,69 +2507,76 @@
               </div>
             </div>
 
-            <div class="ka-field">
-              <div class="ka-label"><span>画幅比例</span></div>
-              <div class="ka-ratio-grid" :class="currentVideoSpec.ratios.length > 4 ? 'cols-3' : 'cols-4'">
-                <button
-                  v-for="r in currentVideoSpec.ratios"
-                  :key="r"
-                  type="button"
-                  class="ka-ratio-tile"
-                  :class="{ active: videoForm.aspect_ratio === r }"
-                  @click="videoForm.aspect_ratio = r"
-                >
-                  <span class="ka-ratio-shape" :style="ratioShapeStyle(r)"></span>
-                  <span>{{ r }}</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="ka-field">
-              <div class="ka-label">
-                <span>视频清晰度</span>
-                <small
-                  v-if="videoResolutionCapHint"
-                  style="font-weight: 400; color: var(--st-text-3)"
-                >
-                  {{ videoResolutionCapHint }}
-                </small>
-              </div>
-              <SegmentedTabs
-                v-model="videoForm.resolution"
-                :options="videoResolutionTabOptions"
-                variant="capsule"
-                size="sm"
-                block
-                aria-label="视频清晰度"
-              />
-            </div>
-
-            <div class="ka-field">
-              <div class="ka-label">
-                <span>{{ videoForm.task_mode === 'extend' ? '续拍新增时长' : '镜头时长' }}</span>
-                <div style="display: inline-flex; align-items: center; gap: 5px; font-weight: 400; color: var(--st-text-3)">
-                  <input
-                    v-model.number="videoForm.seconds"
-                    type="number"
-                    :min="currentVideoSpec.min_seconds"
-                    :max="currentVideoSpec.max_seconds"
-                    class="ka-input"
-                    style="width: 54px; height: 24px; padding: 0 6px; font-size: 12px; text-align: center"
-                    @change="videoForm.seconds = Math.max(currentVideoSpec.min_seconds, Math.min(currentVideoSpec.max_seconds, Math.round(Number(videoForm.seconds) || currentVideoSpec.default_seconds)))"
-                  />
-                  <small>秒 ({{ currentVideoSpec.min_seconds }}-{{ currentVideoSpec.max_seconds }}s)</small>
+            <template v-if="!isVideoUpscaleMode">
+              <div class="ka-field">
+                <div class="ka-label">
+                  <span>画幅比例</span>
+                  <small v-if="currentVideoSpec.requires_auto_ratio_for_last_frame && videoLastFramePreview" style="font-weight: 400; color: var(--st-text-3)">
+                    首尾帧自动贴合首帧比例 (Auto)
+                  </small>
+                </div>
+                <div class="ka-ratio-grid" :class="currentVideoSpec.ratios.length > 4 ? 'cols-3' : 'cols-4'">
+                  <button
+                    v-for="r in currentVideoSpec.ratios"
+                    :key="r"
+                    type="button"
+                    class="ka-ratio-tile"
+                    :class="{ active: videoForm.aspect_ratio === r }"
+                    @click="videoForm.aspect_ratio = r"
+                  >
+                    <span class="ka-ratio-shape" :style="ratioShapeStyle(r)"></span>
+                    <span>{{ r }}</span>
+                  </button>
                 </div>
               </div>
-              <SegmentedTabs
-                :model-value="availableVideoSeconds.includes(Number(videoForm.seconds)) ? Number(videoForm.seconds) : 0"
-                :options="videoSecondsTabOptions"
-                variant="capsule"
-                size="sm"
-                block
-                aria-label="镜头时长"
-                @update:model-value="Number($event) > 0 && (videoForm.seconds = Number($event))"
-              />
-            </div>
+
+              <div class="ka-field">
+                <div class="ka-label">
+                  <span>视频清晰度</span>
+                  <small
+                    v-if="videoResolutionCapHint"
+                    style="font-weight: 400; color: var(--st-text-3)"
+                  >
+                    {{ videoResolutionCapHint }}
+                  </small>
+                </div>
+                <SegmentedTabs
+                  v-model="videoForm.resolution"
+                  :options="videoResolutionTabOptions"
+                  variant="capsule"
+                  size="sm"
+                  block
+                  aria-label="视频清晰度"
+                />
+              </div>
+
+              <div class="ka-field">
+                <div class="ka-label">
+                  <span>{{ videoForm.task_mode === 'extend' ? '续拍新增时长' : '镜头时长' }}</span>
+                  <div style="display: inline-flex; align-items: center; gap: 5px; font-weight: 400; color: var(--st-text-3)">
+                    <input
+                      v-model.number="videoForm.seconds"
+                      type="number"
+                      :min="currentVideoSpec.min_seconds"
+                      :max="currentVideoSpec.max_seconds"
+                      class="ka-input"
+                      style="width: 54px; height: 24px; padding: 0 6px; font-size: 12px; text-align: center"
+                      @change="videoForm.seconds = Math.max(currentVideoSpec.min_seconds, Math.min(currentVideoSpec.max_seconds, Math.round(Number(videoForm.seconds) || currentVideoSpec.default_seconds)))"
+                    />
+                    <small>秒 ({{ currentVideoSpec.min_seconds }}-{{ currentVideoSpec.max_seconds }}s)</small>
+                  </div>
+                </div>
+                <SegmentedTabs
+                  :model-value="availableVideoSeconds.includes(Number(videoForm.seconds)) ? Number(videoForm.seconds) : 0"
+                  :options="videoSecondsTabOptions"
+                  variant="capsule"
+                  size="sm"
+                  block
+                  aria-label="镜头时长"
+                  @update:model-value="Number($event) > 0 && (videoForm.seconds = Number($event))"
+                />
+              </div>
+            </template>
 
             <button
               type="button"
@@ -2470,9 +2592,11 @@
                     ? '正在提交视频任务…'
                     : isVideoSubmitLocked
                       ? '体验通道运行中（限1并发，换自有密钥可并行）'
-                      : (isSeedanceEditOrExtend && totalVideoRefVideos !== 1
-                          ? '请先选入 1 段原视频'
-                          : videoSubmitButtonText)
+                      : (isVideoUpscaleMode && totalVideoRefVideos !== 1
+                          ? '请先选入 1 段待超分视频'
+                          : (isVideoEditOrExtend && totalVideoRefVideos < 1
+                              ? '请先选入至少 1 段源视频'
+                              : videoSubmitButtonText))
                 }}
               </span>
             </button>
@@ -2512,10 +2636,30 @@
                   @delete-many="deleteHistoryJobIds"
                 />
                 <button
+                  v-if="videoJob?.status === 'completed' && activeKlingDraftTaskId"
+                  type="button"
+                  class="ka-btn sm primary"
+                  :disabled="isVideoSubmitLocked"
+                  title="基于当前 480P 样片一键转正为同画面、同时长、同画幅的 1080P 高清正片"
+                  @click="upgradeKlingDraftToMaster"
+                >
+                  <Icon icon="lucide:sparkles" width="12.5" height="12.5" />
+                  <span>一键转 1080P 正片</span>
+                </button>
+                <button
+                  v-if="activeStageVideoAsset && videoJob?.model !== '视频超分'"
+                  type="button"
+                  class="ka-btn sm"
+                  title="将当前成片宽高放大 2 倍增强清晰度 ($0.05/秒)"
+                  @click="sendVideoAssetToUpscale(activeStageVideoAsset)"
+                >
+                  2× 超分
+                </button>
+                <button
                   v-if="activeStageVideoAsset"
                   type="button"
                   class="ka-btn sm"
-                  title="以当前成片作为原视频继续续拍延长 (Seedance)"
+                  title="以当前成片作为原视频继续续拍延长 (Seedance 2.6 / 2.5 / Muse 2.0)"
                   @click="sendVideoAssetToWorkbench(activeStageVideoAsset, 'extend')"
                 >
                   续拍延长
@@ -2647,6 +2791,11 @@
                       <button type="button" class="ka-dock-btn" title="作为运镜/动作参考视频" @click="sendVideoAssetToWorkbench(vid, 'generate')">
                         <Icon icon="lucide:video" width="13" height="13" />
                         <span>参考</span>
+                      </button>
+                      <span class="ka-dock-sep" aria-hidden="true"></span>
+                      <button type="button" class="ka-dock-btn" title="送入 2 倍视频超分放大清晰度 ($0.05/秒)" @click="sendVideoAssetToUpscale(vid)">
+                        <Icon icon="lucide:maximize-2" width="12.5" height="12.5" />
+                        <span>2×超分</span>
                       </button>
                       <span class="ka-dock-sep" aria-hidden="true"></span>
                       <a
@@ -3857,6 +4006,8 @@ const videoForm = reactive({
   seconds: 5,
   task_mode: 'generate',
   grok_ref_mode: 'first_frame' as 'first_frame' | 'reference',
+  generate_audio: true,
+  mute_voice: false,
   style: 1,
   seed: '',
   filename: 'video',
@@ -4039,9 +4190,9 @@ const isAgentRunning = computed(() => (
 const currentVideoSpec = computed(() => videoModelSpec(videoForm.model))
 const availableVideoSeconds = computed(() => {
   const spec = currentVideoSpec.value
-  const candidates = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30].filter((s) => s >= spec.min_seconds && s <= spec.max_seconds)
+  const candidates = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 45, 60].filter((s) => s >= spec.min_seconds && s <= spec.max_seconds)
   const picked = candidates.length > 5
-    ? [spec.min_seconds, spec.default_seconds, 5, 10, 15, spec.max_seconds]
+    ? [spec.min_seconds, spec.default_seconds, 5, 10, 15, 30, spec.max_seconds]
         .filter((v, idx, arr) => v >= spec.min_seconds && v <= spec.max_seconds && arr.indexOf(v) === idx)
         .sort((a, b) => a - b)
         .slice(0, 5)
@@ -4056,8 +4207,18 @@ const minimaxStyleOptions: TabOption<number>[] = [
   { value: 4, label: '武戏 2' },
 ]
 
+const videoAudioToggleOptions: TabOption<string>[] = [
+  { value: 'on', label: '开启原生音轨' },
+  { value: 'off', label: '静音输出' },
+]
+
+const museVoiceToggleOptions: TabOption<string>[] = [
+  { value: 'full', label: '同步人声+音效' },
+  { value: 'mute', label: '人物静音 (保留BGM)' },
+]
+
 const videoTaskModeOptions = computed<TabOption<string>[]>(() => {
-  const labelMap: Record<string, string> = { generate: '常规生成', edit: '视频编辑', extend: '续拍延长' }
+  const labelMap: Record<string, string> = { generate: '常规生成', edit: '视频编辑', extend: '续拍延长', upscale: '2× 视频超分' }
   return currentVideoSpec.value.modes.map((m) => ({ value: m, label: labelMap[m] || m }))
 })
 
@@ -4066,9 +4227,18 @@ const maxVideoRefVideos = computed(() => currentVideoSpec.value.max_reference_vi
 const maxVideoRefAudios = computed(() => currentVideoSpec.value.max_reference_audios ?? 0)
 const maxTotalVideoRefs = computed(() => currentVideoSpec.value.max_total_references ?? 20)
 
+const isVideoUpscaleMode = computed(() => (
+  String(videoForm.model || '').trim() === '视频超分'
+  || currentVideoSpec.value.modes[0] === 'upscale'
+))
+
+const isVideoEditOrExtend = computed(() => (
+  (videoForm.task_mode === 'edit' || videoForm.task_mode === 'extend')
+  && currentVideoSpec.value.modes.includes(videoForm.task_mode)
+))
+
 const isSeedanceEditOrExtend = computed(() => (
-  String(videoForm.model || '').toLowerCase().startsWith('seedance')
-  && (videoForm.task_mode === 'edit' || videoForm.task_mode === 'extend')
+  isVideoEditOrExtend.value && !currentVideoSpec.value.allow_multimodal_in_edit
 ))
 
 const totalVideoRefImages = computed(() => videoImageQueue.value.length)
@@ -4079,30 +4249,42 @@ const totalVideoAllRefs = computed(() => (
 ))
 
 function formatVideoImgTag(oneBasedIdx: number): string {
-  return String(videoForm.model || '').toLowerCase() === 'minimax-h3'
-    ? `<Picture ${oneBasedIdx}>`
-    : `@图${oneBasedIdx}`
+  const low = String(videoForm.model || '').toLowerCase()
+  if (low === 'minimax-h3') return `<Picture ${oneBasedIdx}>`
+  if (low === 'muse-video') return `@Image${oneBasedIdx}`
+  return `@图${oneBasedIdx}`
 }
 
 function formatVideoImgBadge(zeroBasedIdx: number): string {
   const low = String(videoForm.model || '').toLowerCase()
   if (low === 'minimax-h3') return `Pic ${zeroBasedIdx + 1}`
+  if (low === 'kling-4.5' && zeroBasedIdx === 0) return '首帧'
   if (zeroBasedIdx === 0 && (videoLastFramePreview.value || (low === 'grok-imagine-video-1.5' && videoImageQueue.value.length === 1 && videoForm.grok_ref_mode !== 'reference'))) {
     return '首帧'
   }
+  if (low === 'muse-video') return `@Image${zeroBasedIdx + 1}`
   return `@图${zeroBasedIdx + 1}`
 }
 
+function formatVideoClipTag(oneBasedIdx: number): string {
+  const low = String(videoForm.model || '').toLowerCase()
+  if (low === 'muse-video') return `@Video${oneBasedIdx}`
+  if (low.startsWith('seedance2.6')) return `@video${oneBasedIdx}`
+  return `@视频${oneBasedIdx}`
+}
+
 function formatVideoAudioTag(oneBasedIdx: number): string {
-  return String(videoForm.model || '').toLowerCase() === 'minimax-h3'
-    ? `<Audio ${oneBasedIdx}>`
-    : `@音频${oneBasedIdx}`
+  const low = String(videoForm.model || '').toLowerCase()
+  if (low === 'minimax-h3') return `<Audio ${oneBasedIdx}>`
+  if (low === 'muse-video') return `@Audio${oneBasedIdx}`
+  return `@音频${oneBasedIdx}`
 }
 
 function formatVideoAudioBadge(oneBasedIdx: number): string {
-  return String(videoForm.model || '').toLowerCase() === 'minimax-h3'
-    ? `Audio ${oneBasedIdx}`
-    : `@音频${oneBasedIdx}`
+  const low = String(videoForm.model || '').toLowerCase()
+  if (low === 'minimax-h3') return `Audio ${oneBasedIdx}`
+  if (low === 'muse-video') return `@Audio${oneBasedIdx}`
+  return `@音频${oneBasedIdx}`
 }
 
 const imageMentionItems = computed<MentionAssetItem[]>(() => (
@@ -4119,12 +4301,13 @@ const imageMentionItems = computed<MentionAssetItem[]>(() => (
 ))
 
 const videoMentionItems = computed<MentionAssetItem[]>(() => {
+  if (isVideoUpscaleMode.value) return []
   if (isSeedanceEditOrExtend.value) {
     return videoClipQueue.value.slice(0, 1).map((clip) => ({
       key: clip.id,
       modality: 'video',
       index: 1,
-      tag: '@视频1',
+      tag: formatVideoClipTag(1),
       shortBadge: '视频1',
       name: clip.name,
       previewUrl: clip.previewUrl,
@@ -4149,7 +4332,7 @@ const videoMentionItems = computed<MentionAssetItem[]>(() => {
       key: clip.id,
       modality: 'video',
       index: idx + 1,
-      tag: `@视频${idx + 1}`,
+      tag: formatVideoClipTag(idx + 1),
       shortBadge: `视频${idx + 1}`,
       name: clip.name,
       previewUrl: clip.previewUrl,
@@ -4172,12 +4355,13 @@ const videoMentionItems = computed<MentionAssetItem[]>(() => {
 
 const videoPromptRefTags = computed<string[]>(() => {
   const tags: string[] = []
+  if (isVideoUpscaleMode.value) return tags
   if (isSeedanceEditOrExtend.value) {
-    if (totalVideoRefVideos.value > 0) tags.push('@视频1')
+    if (totalVideoRefVideos.value > 0) tags.push(formatVideoClipTag(1))
     return tags
   }
   for (let i = 1; i <= totalVideoRefImages.value; i += 1) tags.push(formatVideoImgTag(i))
-  for (let i = 1; i <= totalVideoRefVideos.value; i += 1) tags.push(`@视频${i}`)
+  for (let i = 1; i <= totalVideoRefVideos.value; i += 1) tags.push(formatVideoClipTag(i))
   for (let i = 1; i <= totalVideoRefAudios.value; i += 1) tags.push(formatVideoAudioTag(i))
   return tags
 })
@@ -4237,12 +4421,12 @@ const imageCostEstimate = computed<CostEstimateResult>(() => {
 })
 
 const knownVideoRefDurationSeconds = computed<number>(() => {
-  const activeClips = isSeedanceEditOrExtend.value ? videoClipQueue.value.slice(0, 1) : videoClipQueue.value
+  const activeClips = (isSeedanceEditOrExtend.value || isVideoUpscaleMode.value) ? videoClipQueue.value.slice(0, 1) : videoClipQueue.value
   return activeClips.reduce((sum, clip) => sum + (Number(clip.durationSeconds) > 0 ? Number(clip.durationSeconds) : 0), 0)
 })
 
 const hasUnknownVideoRefDuration = computed<boolean>(() => {
-  const activeClips = isSeedanceEditOrExtend.value ? videoClipQueue.value.slice(0, 1) : videoClipQueue.value
+  const activeClips = (isSeedanceEditOrExtend.value || isVideoUpscaleMode.value) ? videoClipQueue.value.slice(0, 1) : videoClipQueue.value
   return activeClips.some((clip) => !(Number(clip.durationSeconds) > 0))
 })
 
@@ -4257,6 +4441,7 @@ const videoCostEstimate = computed<CostEstimateResult>(() => {
     resolution: videoForm.resolution,
     seconds: Number(videoForm.seconds) || 5,
     inputImageCount: isSeedanceEditOrExtend.value ? 0 : totalVideoRefImages.value,
+    hasRefVideo: totalVideoRefVideos.value > 0 || isVideoEditOrExtend.value,
     refVideoSeconds: knownVideoRefDurationSeconds.value,
     hasUnknownRefVideoDuration: hasUnknownVideoRefDuration.value,
     connection: conn,
@@ -4265,12 +4450,27 @@ const videoCostEstimate = computed<CostEstimateResult>(() => {
 })
 
 const videoSubmitButtonText = computed<string>(() => {
-  const base = videoForm.task_mode === 'extend'
-    ? '提交续拍延长'
-    : (videoForm.task_mode === 'edit' ? '提交视频编辑' : '生成视频')
+  const base = isVideoUpscaleMode.value
+    ? '开始 2× 视频超分'
+    : (videoForm.task_mode === 'extend'
+        ? '提交续拍延长'
+        : (videoForm.task_mode === 'edit' ? '提交视频编辑' : '生成视频'))
   return videoCostEstimate.value.ctaSuffix
     ? `${base}（${videoCostEstimate.value.ctaSuffix}）`
     : base
+})
+
+const activeKlingDraftTaskId = computed<string>(() => {
+  const j = videoJob.value as any
+  if (!j || String(j.model || '').toLowerCase() !== 'kling-4.5') return ''
+  const raw = String(
+    j.draft_task_id
+    || j.result?.draft_task_id
+    || j.result?.videos?.[0]?.draft_task_id
+    || (activeStageVideoAsset.value as any)?.draft_task_id
+    || '',
+  ).trim()
+  return raw.startsWith('kd_') ? raw : ''
 })
 
 const activeStageVideoAsset = computed<Record<string, any> | null>(() => {
@@ -4393,7 +4593,10 @@ function focusRunningVideoJob(target: Job) {
 }
 
 const canSubmitVideo = computed(() => {
-  if (isSeedanceEditOrExtend.value) {
+  if (isVideoUpscaleMode.value) {
+    return totalVideoRefVideos.value === 1
+  }
+  if (isVideoEditOrExtend.value) {
     return Boolean(videoForm.prompt.trim()) && totalVideoRefVideos.value >= 1
   }
   return Boolean(videoForm.prompt.trim()) || isGrokSingleFirstFrame.value
@@ -4404,7 +4607,7 @@ const videoResolutionCapHint = computed(() => {
   if (low === 'grok-imagine-video-1.5' && (videoLastFramePreview.value || totalVideoRefImages.value > 1 || (totalVideoRefImages.value === 1 && videoForm.grok_ref_mode === 'reference'))) {
     return '首尾帧/主体参考最高 720p'
   }
-  if (low.startsWith('seedance') && (isSeedanceEditOrExtend.value || totalVideoRefVideos.value > 0) && currentVideoSpec.value.resolutions.some((r) => r === '1080p' || r === '4k')) {
+  if (currentVideoSpec.value.cap_ref_video_res_720p && (isVideoEditOrExtend.value || totalVideoRefVideos.value > 0) && currentVideoSpec.value.resolutions.some((r) => r === '1080p' || r === '4k')) {
     return '参考视频/编辑延长最高 720p'
   }
   return ''
@@ -4417,10 +4620,15 @@ const videoResolutionTabOptions = computed<TabOption<string>[]>(() => {
     || totalVideoRefImages.value > 1
     || (totalVideoRefImages.value === 1 && videoForm.grok_ref_mode === 'reference')
   )
-  const seedanceNeeds720Max = low.startsWith('seedance') && (isSeedanceEditOrExtend.value || totalVideoRefVideos.value > 0)
+  const seedanceNeeds720Max = Boolean(currentVideoSpec.value.cap_ref_video_res_720p) && (isVideoEditOrExtend.value || totalVideoRefVideos.value > 0)
   return currentVideoSpec.value.resolutions
     .filter((res) => !(grokNeeds720Max && res === '1080p') && !(seedanceNeeds720Max && (res === '1080p' || res === '4k')))
-    .map((res) => ({ value: res, label: res }))
+    .map((res) => ({
+      value: res,
+      label: low === 'kling-4.5'
+        ? (res === '480p' ? '480p 样片' : (res === '1080p' ? '1080p 正片' : res))
+        : res,
+    }))
 })
 
 const videoSecondsTabOptions = computed<TabOption<number>[]>(() => (
@@ -6229,7 +6437,7 @@ function syncSelectedModels() {
       videoForm.connection_id = exactVid.groupId || videoForm.connection_id
       videoForm.model = exactVid.label
     } else {
-      const preferredVidOrder = ['seedance2.5', 'seedance2.5-flash', 'seedance2.0', 'wan-3.0']
+      const preferredVidOrder = ['seedance2.6-flash', 'seedance2.6', 'seedance2.5', 'kling-4.5', 'pixverse-v7', 'gemini-omni-1.2-flash', 'muse-video', 'happywan', 'wan-3.0']
       const pickedVid = preferredVidOrder.map((m) => vidOpts.find((o) => o.label === m)).find(Boolean) || vidOpts[0]
       videoForm.connection_id = pickedVid.groupId || ''
       videoForm.model = pickedVid.label
@@ -6267,6 +6475,20 @@ async function loadSettings() {
   } catch (error: any) {
     showToast('error', error.message)
   }
+}
+
+async function syncSavedConnectionsInBackground() {
+  if (!connections.value.some((c) => c.key_configured && !c.readonly)) return
+  try {
+    const synced = await api('/api/connections/sync-all', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+    if (synced?.connections) {
+      applySettings(synced)
+    }
+  } catch {}
 }
 
 async function loadStorage() {
@@ -7192,7 +7414,7 @@ function enforceVideoResolutionCaps() {
   )) {
     videoForm.resolution = '720p'
   }
-  if (low.startsWith('seedance') && (isSeedanceEditOrExtend.value || totalVideoRefVideos.value > 0) && (videoForm.resolution === '1080p' || videoForm.resolution === '4k')) {
+  if (currentVideoSpec.value.cap_ref_video_res_720p && (isVideoEditOrExtend.value || totalVideoRefVideos.value > 0) && (videoForm.resolution === '1080p' || videoForm.resolution === '4k')) {
     videoForm.resolution = '720p'
   }
 }
@@ -7241,7 +7463,7 @@ function onVideoRefVideoPick(event: Event) {
   const files = Array.from(el.files || [])
   el.value = ''
   if (!files.length) return
-  const singleOnly = isSeedanceEditOrExtend.value
+  const singleOnly = isSeedanceEditOrExtend.value || isVideoUpscaleMode.value
   if (singleOnly) clearVideoRefVideos()
   const startIdx = videoClipQueue.value.length + 1
   const cap = singleOnly ? 1 : maxVideoRefVideos.value
@@ -7289,7 +7511,7 @@ function removeVideoClipByAssetId(assetId: string) {
 function pickGalleryVideoForRef(vid: Record<string, any>, replaceSingle = false) {
   if (!vid?.id) return
   const aid = String(vid.id)
-  if (replaceSingle || isSeedanceEditOrExtend.value) {
+  if (replaceSingle || isSeedanceEditOrExtend.value || isVideoUpscaleMode.value) {
     clearVideoRefVideos()
   } else {
     if (videoClipQueue.value.some((x) => x.sourceKind === 'asset' && String(x.assetId) === aid)) {
@@ -7332,7 +7554,7 @@ function addVideoRefVideoUrl(replaceSingle = false) {
     showToast('warning', '请输入以 http:// 或 https:// 开头的公网视频链接')
     return
   }
-  if (replaceSingle || isSeedanceEditOrExtend.value) {
+  if (replaceSingle || isSeedanceEditOrExtend.value || isVideoUpscaleMode.value) {
     clearVideoRefVideos()
   } else if (totalVideoRefVideos.value >= maxVideoRefVideos.value || totalVideoAllRefs.value >= maxTotalVideoRefs.value) {
     showToast('warning', `当前模型最多支持 ${maxVideoRefVideos.value} 段参考视频`)
@@ -7427,7 +7649,7 @@ function onSwitchVideoTaskMode(nextMode: string) {
   videoForm.task_mode = nextMode
   if (nextMode === 'edit' || nextMode === 'extend') {
     clearVideoLastFrame()
-    if (videoClipQueue.value.length > 1) {
+    if (!currentVideoSpec.value.allow_multimodal_in_edit && videoClipQueue.value.length > 1) {
       const keep = videoClipQueue.value[0]
       for (const extra of videoClipQueue.value.slice(1)) {
         if (extra.revokeOnRemove && extra.previewUrl) URL.revokeObjectURL(extra.previewUrl)
@@ -7458,7 +7680,7 @@ function findMissingPromptReferenceTags(
   if (!text) return []
   const missing: string[] = []
   const addUnique = (t: string) => { if (!missing.includes(t)) missing.push(t) }
-  for (const m of text.matchAll(/@图(\d+)/g)) {
+  for (const m of text.matchAll(/@(?:图|Image)(\d+)/gi)) {
     const idx = Number(m[1])
     if (idx > imgCount) addUnique(m[0])
   }
@@ -7466,11 +7688,11 @@ function findMissingPromptReferenceTags(
     const idx = Number(m[1])
     if (idx > imgCount) addUnique(m[0])
   }
-  for (const m of text.matchAll(/@视频(\d+)/g)) {
+  for (const m of text.matchAll(/@(?:视频|video)(\d+)/gi)) {
     const idx = Number(m[1])
     if (idx > vidCount) addUnique(m[0])
   }
-  for (const m of text.matchAll(/@音频(\d+)/g)) {
+  for (const m of text.matchAll(/@(?:音频|Audio)(\d+)/gi)) {
     const idx = Number(m[1])
     if (idx > audCount) addUnique(m[0])
   }
@@ -7679,6 +7901,20 @@ function normalizeVideoModel() {
   if (!spec.modes.includes(videoForm.task_mode)) videoForm.task_mode = spec.modes[0] || 'generate'
   videoForm.seconds = Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(videoForm.seconds) || spec.default_seconds))
   if (!spec.supports_last_frame) clearVideoLastFrame()
+  if (spec.max_reference_images !== undefined && spec.max_reference_images >= 0 && videoImageQueue.value.length > spec.max_reference_images) {
+    const kept = videoImageQueue.value.slice(0, spec.max_reference_images)
+    for (const extra of videoImageQueue.value.slice(spec.max_reference_images)) {
+      if (extra.revokeOnRemove && extra.previewUrl) URL.revokeObjectURL(extra.previewUrl)
+    }
+    videoImageQueue.value = kept
+  }
+  if ((spec.modes[0] === 'upscale' || (!currentVideoSpec.value.allow_multimodal_in_edit && (videoForm.task_mode === 'edit' || videoForm.task_mode === 'extend'))) && videoClipQueue.value.length > 1) {
+    const keep = videoClipQueue.value[0]
+    for (const extra of videoClipQueue.value.slice(1)) {
+      if (extra.revokeOnRemove && extra.previewUrl) URL.revokeObjectURL(extra.previewUrl)
+    }
+    videoClipQueue.value = [keep]
+  }
   enforceVideoResolutionCaps()
 }
 
@@ -7743,28 +7979,38 @@ async function sendVideoAssetToWorkbench(vid: Record<string, any>, targetMode: '
   if (!vid) return
   closeImageViewer()
   const curSpec = videoModelSpec(videoForm.model)
-  const needsSeedance = targetMode === 'edit' || targetMode === 'extend'
-  const currentOk = needsSeedance
+  const needsEditExtend = targetMode === 'edit' || targetMode === 'extend'
+  const currentOk = needsEditExtend
     ? curSpec.modes.includes(targetMode)
-    : Boolean(curSpec.supports_reference_videos)
+    : (Boolean(curSpec.supports_reference_videos) && curSpec.modes[0] !== 'upscale')
 
   if (!currentOk) {
-    const candidateOpt = videoModelSelectOptions.value.find((opt) => {
-      const m = decodeScopedModel(String(opt.value)).model
-      const sp = videoModelSpec(m)
-      return needsSeedance ? sp.modes.includes(targetMode) : Boolean(sp.supports_reference_videos)
-    })
+    const preferredCandidates = needsEditExtend
+      ? ['seedance2.6-flash', 'seedance2.6', 'seedance2.5', 'muse-video']
+      : ['seedance2.6-flash', 'seedance2.6', 'pixverse-v7', 'happywan', 'muse-video', 'seedance2.5', 'wan-3.0']
+    const candidateOpt = preferredCandidates
+      .map((pref) => videoModelSelectOptions.value.find((opt) => {
+        const m = decodeScopedModel(String(opt.value)).model
+        const sp = videoModelSpec(m)
+        return m === pref && (needsEditExtend ? sp.modes.includes(targetMode) : (Boolean(sp.supports_reference_videos) && sp.modes[0] !== 'upscale'))
+      }))
+      .find(Boolean)
+      || videoModelSelectOptions.value.find((opt) => {
+        const m = decodeScopedModel(String(opt.value)).model
+        const sp = videoModelSpec(m)
+        return needsEditExtend ? sp.modes.includes(targetMode) : (Boolean(sp.supports_reference_videos) && sp.modes[0] !== 'upscale')
+      })
     if (candidateOpt) {
       onPickScopedVideoModel(String(candidateOpt.value))
     } else {
-      videoForm.model = 'seedance2.5'
+      videoForm.model = 'seedance2.6-flash'
       videoForm.connection_id = ''
       normalizeVideoModel()
-      showToast('info', '当前密钥未包含 Seedance / Wan 3.0，已为您切至 seedance2.5（提交前请确认已添加「视频分组」密钥）')
+      showToast('info', '已为您切至 seedance2.6-flash（提交前请确认已添加「视频分组」密钥）')
     }
   }
 
-  videoForm.task_mode = needsSeedance ? targetMode : 'generate'
+  videoForm.task_mode = needsEditExtend ? targetMode : 'generate'
   clearVideoLastFrame()
   clearVideoRefVideos()
   if (vid.id) {
@@ -7773,16 +8019,89 @@ async function sendVideoAssetToWorkbench(vid: Record<string, any>, targetMode: '
     videoVideoUrlDraft.value = String(vid.remote_url || vid.url)
     addVideoRefVideoUrl(true)
   }
+  const clipRefTag = formatVideoClipTag(1)
   if (targetMode === 'extend' && !videoForm.prompt.trim()) {
     videoForm.prompt = vid.prompt
-      ? `沿用 @视频1 的主体与光影风格，从原片结尾自然顺延续拍：${String(vid.prompt).slice(0, 120)}`
-      : '沿用 @视频1 的画面风格与镜头运动，从原片结尾自然顺延续拍'
+      ? `沿用 ${clipRefTag} 的主体与光影风格，从原片结尾自然顺延续拍：${String(vid.prompt).slice(0, 120)}`
+      : `沿用 ${clipRefTag} 的画面风格与镜头运动，从原片结尾自然顺延续拍`
   } else if (targetMode === 'edit' && !videoForm.prompt.trim()) {
-    videoForm.prompt = '保持 @视频1 主体动作连贯，调整画面光影与细节氛围：'
+    videoForm.prompt = `保持 ${clipRefTag} 主体动作连贯，调整画面光影与细节氛围：`
   }
   enforceVideoResolutionCaps()
   mobileStudioPane.value = 'controls'
   if (activeView.value !== 'video') await switchView('video')
+}
+
+async function sendVideoAssetToUpscale(vid: Record<string, any>) {
+  if (!vid) return
+  closeImageViewer()
+  const upscaleOpt = videoModelSelectOptions.value.find((opt) => decodeScopedModel(String(opt.value)).model === '视频超分')
+  if (upscaleOpt) {
+    onPickScopedVideoModel(String(upscaleOpt.value))
+  } else {
+    videoForm.model = '视频超分'
+    normalizeVideoModel()
+  }
+  videoForm.task_mode = 'upscale'
+  clearVideoImageQueue()
+  clearVideoRefAudios()
+  clearVideoLastFrame()
+  clearVideoRefVideos()
+  if (vid.id) {
+    pickGalleryVideoForRef(vid, true)
+  } else if (vid.remote_url || vid.url) {
+    videoVideoUrlDraft.value = String(vid.remote_url || vid.url)
+    addVideoRefVideoUrl(true)
+  }
+  mobileStudioPane.value = 'controls'
+  if (activeView.value !== 'video') await switchView('video')
+  showToast('info', '已载入待超分视频，点击下方按钮即可执行 2× 画质超分')
+}
+
+async function upgradeKlingDraftToMaster() {
+  const draftId = activeKlingDraftTaskId.value
+  const srcJob = videoJob.value
+  if (!draftId || !srcJob || isVideoSubmitLocked.value) return
+  const secs = Math.max(4, Number(srcJob.seconds) || 5)
+  const estUsd = (secs * 0.75).toFixed(2)
+  const confirmed = await requestConfirmation({
+    title: '一键转 1080P 高清正片？',
+    message: `将基于当前已完成的 480P 样片（${secs} 秒，${srcJob.aspect_ratio || '16:9'}）直接升格为同画面、同时长、同画幅的 1080P 正式成片（预计消耗 $${estUsd}，每条样片 7 天内限转正 1 次）。`,
+    confirmLabel: `确认转正 ($${estUsd})`,
+    cancelLabel: '稍后再说',
+  })
+  if (!confirmed) return
+  try {
+    videoSubmitting.value = true
+    const created: Job = await api('/api/jobs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        media_type: 'video',
+        project_id: activeProjectId.value,
+        ...(srcJob.connection_id ? { connection_id: srcJob.connection_id } : (videoForm.connection_id ? { connection_id: videoForm.connection_id } : {})),
+        model: 'kling-4.5',
+        draft_task_id: draftId,
+        prompt: srcJob.prompt || '',
+        aspect_ratio: srcJob.aspect_ratio || '16:9',
+        resolution: '1080p',
+        seconds: secs,
+        timeout: requestTimeout.value,
+      }),
+    })
+    agentJobsById[created.id] = created
+    videoJob.value = created
+    videoStartedAt.value = Date.parse(created.started_at || created.created_at || '') || Date.now()
+    videoElapsed.value = 0
+    mobileStudioPane.value = 'stage'
+    upsertJobHistory(created)
+    startPollingJob(created.id)
+    showToast('success', '已提交可灵 1080P 正片转正任务')
+  } catch (error: any) {
+    showToast('error', error.message)
+  } finally {
+    videoSubmitting.value = false
+  }
 }
 
 async function createVideoJob() {
@@ -7799,29 +8118,44 @@ async function createVideoJob() {
     }
     normalizeVideoModel()
     const spec = currentVideoSpec.value
-    const editOrExtend = isSeedanceEditOrExtend.value
-    if (editOrExtend && totalVideoRefVideos.value !== 1) {
-      showToast('warning', '视频编辑与续拍延长模式必须选入 1 段原视频')
+    const upscaleOnly = isVideoUpscaleMode.value
+    const singleVideoEditOrExtend = isSeedanceEditOrExtend.value
+    if (upscaleOnly && totalVideoRefVideos.value !== 1) {
+      showToast('warning', '视频超分模式请先选择或上传 1 段待超分视频')
+      return
+    }
+    if (isVideoEditOrExtend.value && totalVideoRefVideos.value < 1) {
+      showToast('warning', '视频编辑与续拍延长模式需选入源视频')
+      return
+    }
+    if (singleVideoEditOrExtend && totalVideoRefVideos.value !== 1) {
+      showToast('warning', '当前模型的视频编辑与续拍延长模式仅支持 1 段源视频')
       return
     }
 
     let totalLocalUploadBytes = 0
-    if (!editOrExtend) {
+    if (!singleVideoEditOrExtend && !upscaleOnly) {
       for (const vf of videoImageQueue.value) {
         if (vf.sourceKind === 'local' && vf.file) totalLocalUploadBytes += vf.file.size
       }
     }
-    if (editOrExtend || spec.supports_reference_videos) {
+    if (upscaleOnly || isVideoEditOrExtend.value || spec.supports_reference_videos) {
       for (const lv of videoClipQueue.value) {
-        if (lv.sourceKind === 'local' && lv.file) totalLocalUploadBytes += lv.file.size
+        if (lv.sourceKind === 'local' && lv.file) {
+          if (upscaleOnly && lv.file.size > 200 * 1024 * 1024) {
+            showToast('warning', '视频超分单文件最大支持 200MB')
+            return
+          }
+          totalLocalUploadBytes += lv.file.size
+        }
       }
     }
-    if (!editOrExtend && spec.supports_reference_audios) {
+    if (!singleVideoEditOrExtend && !upscaleOnly && spec.supports_reference_audios) {
       for (const la of videoAudioQueue.value) {
         if (la.sourceKind === 'local' && la.file) totalLocalUploadBytes += la.file.size
       }
     }
-    if (!editOrExtend && spec.supports_last_frame && !videoClipQueue.value.length && !videoAudioQueue.value.length && videoLastFrameFile.value) {
+    if (!isVideoEditOrExtend.value && !upscaleOnly && spec.supports_last_frame && !videoClipQueue.value.length && !videoAudioQueue.value.length && videoLastFrameFile.value) {
       totalLocalUploadBytes += videoLastFrameFile.value.size
     }
     if (totalLocalUploadBytes > MAX_TOTAL_UPLOAD_BYTES) {
@@ -7829,12 +8163,14 @@ async function createVideoJob() {
       return
     }
 
-    const missingVidRefs = findMissingPromptReferenceTags(
-      videoForm.prompt,
-      editOrExtend ? 0 : totalVideoRefImages.value,
-      editOrExtend ? Math.min(1, totalVideoRefVideos.value) : totalVideoRefVideos.value,
-      editOrExtend ? 0 : totalVideoRefAudios.value,
-    )
+    const missingVidRefs = upscaleOnly
+      ? []
+      : findMissingPromptReferenceTags(
+          videoForm.prompt,
+          singleVideoEditOrExtend ? 0 : totalVideoRefImages.value,
+          singleVideoEditOrExtend ? Math.min(1, totalVideoRefVideos.value) : totalVideoRefVideos.value,
+          singleVideoEditOrExtend ? 0 : totalVideoRefAudios.value,
+        )
     if (missingVidRefs.length) {
       const proceed = await requestConfirmation({
         title: '提示词引用的参考素材尚未补齐',
@@ -7858,7 +8194,7 @@ async function createVideoJob() {
 
     try {
       const orderedReferenceImages: Array<{ kind: 'media' | 'asset'; value: string }> = []
-      if (!editOrExtend) {
+      if (!singleVideoEditOrExtend && !upscaleOnly) {
         for (const item of videoImageQueue.value) {
           if (item.sourceKind === 'asset' && item.assetId) {
             orderedReferenceImages.push({ kind: 'asset', value: String(item.assetId) })
@@ -7874,8 +8210,8 @@ async function createVideoJob() {
       }
 
       const orderedReferenceVideos: Array<{ kind: 'media' | 'asset'; value: string }> = []
-      if (editOrExtend || spec.supports_reference_videos) {
-        const activeClips = editOrExtend ? videoClipQueue.value.slice(0, 1) : videoClipQueue.value
+      if (upscaleOnly || isVideoEditOrExtend.value || spec.supports_reference_videos) {
+        const activeClips = (singleVideoEditOrExtend || upscaleOnly) ? videoClipQueue.value.slice(0, 1) : videoClipQueue.value
         for (const clip of activeClips) {
           if (clip.sourceKind === 'asset' && clip.assetId) {
             orderedReferenceVideos.push({ kind: 'asset', value: String(clip.assetId) })
@@ -7888,7 +8224,7 @@ async function createVideoJob() {
       }
 
       const refAudios: string[] = []
-      if (!editOrExtend && spec.supports_reference_audios) {
+      if (!singleVideoEditOrExtend && !upscaleOnly && spec.supports_reference_audios) {
         for (const aud of videoAudioQueue.value) {
           if (aud.sourceKind === 'local' && aud.file) {
             refAudios.push(await encodeLocalMedia(aud.file))
@@ -7898,7 +8234,7 @@ async function createVideoJob() {
         }
       }
 
-      const lastFrameData = (!editOrExtend && spec.supports_last_frame && !orderedReferenceVideos.length && !refAudios.length && videoLastFrameFile.value)
+      const lastFrameData = (!isVideoEditOrExtend.value && !upscaleOnly && spec.supports_last_frame && !orderedReferenceVideos.length && !refAudios.length && videoLastFrameFile.value)
         ? await encodeLocalMedia(videoLastFrameFile.value)
         : ''
 
@@ -7915,14 +8251,16 @@ async function createVideoJob() {
           project_id: activeProjectId.value,
           ...(videoForm.connection_id ? { connection_id: videoForm.connection_id } : {}),
           model: videoForm.model,
-          prompt: videoForm.prompt,
+          prompt: upscaleOnly ? '' : videoForm.prompt,
           aspect_ratio: videoForm.aspect_ratio,
           resolution: videoForm.resolution,
           seconds: videoForm.seconds,
-          task_mode: videoForm.task_mode,
+          task_mode: upscaleOnly ? 'upscale' : videoForm.task_mode,
           ...(videoForm.model.toLowerCase() === 'grok-imagine-video-1.5' ? { grok_ref_mode: videoForm.grok_ref_mode } : {}),
+          ...(spec.supports_audio_toggle ? { generate_audio: Boolean(videoForm.generate_audio) } : {}),
+          ...(spec.supports_mute_voice ? { mute_voice: Boolean(videoForm.mute_voice) } : {}),
           ...(videoForm.model.toLowerCase() === 'minimax-h3' ? { style: Number(videoForm.style) || 1 } : {}),
-          ...(videoForm.model.toLowerCase() === 'minimax-h3' && seedNum !== undefined ? { seed: seedNum } : {}),
+          ...(spec.supports_seed && seedNum !== undefined ? { seed: seedNum } : {}),
           filename: videoForm.filename,
           timeout: requestTimeout.value,
           ordered_reference_images: orderedReferenceImages,
@@ -9735,6 +10073,7 @@ onMounted(async () => {
   }, 1000)
   await getRuntime()
   await Promise.all([loadSettings(), loadStorage(), loadCatalog(), loadProjects()])
+  void syncSavedConnectionsInBackground()
   await Promise.all([loadJobHistory(true), loadAgentSessions(), loadBoardAssets()])
   await loadLibrary()
   await resetPrompts()

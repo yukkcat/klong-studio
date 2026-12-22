@@ -51,7 +51,13 @@ from connection_store import (
 )
 from generation_manifest import record_generation_manifest
 from image_sizes import constrain_image_size
-from pricing_catalog import BUILTIN_VIDEO_SPECS, resolve_model_info, sync_pricing_catalog, video_model_spec
+from pricing_catalog import (
+    BUILTIN_VIDEO_SPECS,
+    classify_models_for_connection,
+    resolve_model_info,
+    sync_pricing_catalog,
+    video_model_spec,
+)
 from system_updater import current_version, fetch_latest_tag, perform_update
 
 GEMINI_BASE_SIZES = {
@@ -1260,30 +1266,42 @@ class Settings:
     def _stored_snapshot(self, connection: dict[str, Any]) -> dict[str, Any]:
         key = self._stored_api_key(connection)
         persisted = bool(connection.get("api_key_dpapi") or connection.get("api_key_keybox"))
-        raw_models = self._models(connection.get("models", []))
-        raw_chat = self._models(connection.get("chat_models", []))
-        clean_image_models: list[str] = []
-        displaced_chat: list[str] = []
-        for m in raw_models:
-            mlow = m.lower()
-            if mlow.startswith("gpt-") and not mlow.startswith("gpt-image-"):
-                displaced_chat.append(m)
-            else:
-                clean_image_models.append(m)
-        if not clean_image_models and displaced_chat:
-            for m in displaced_chat:
-                if m not in raw_chat:
-                    raw_chat.append(m)
+        base_url = validate_base_url(connection.get("base_url") or DEFAULT_BASE_URL)
+        all_models = self._models(connection.get("all_models", []), 500)
+        detected_groups = self._models(connection.get("detected_groups", []), 20)
+        if all_models:
+            repartitioned = classify_models_for_connection(all_models, base_url)
+            clean_image_models = self._models(repartitioned.get("image_models", []), 300)
+            video_models = self._models(repartitioned.get("video_models", []), 200)
+            raw_chat = self._models(repartitioned.get("chat_models", []), 300)
+            if repartitioned.get("detected_groups"):
+                detected_groups = self._models(repartitioned["detected_groups"], 20)
+        else:
+            raw_models = self._models(connection.get("models", []))
+            video_models = self._models(connection.get("video_models", []))
+            raw_chat = self._models(connection.get("chat_models", []))
+            clean_image_models = []
+            displaced_chat: list[str] = []
+            for m in raw_models:
+                mlow = m.lower()
+                if mlow.startswith("gpt-") and not mlow.startswith("gpt-image-"):
+                    displaced_chat.append(m)
+                else:
+                    clean_image_models.append(m)
+            if not clean_image_models and displaced_chat:
+                for m in displaced_chat:
+                    if m not in raw_chat:
+                        raw_chat.append(m)
         return {
             "id": clean(connection.get("id")),
             "name": clean(connection.get("name")) or "未命名连接",
-            "base_url": validate_base_url(connection.get("base_url") or DEFAULT_BASE_URL),
+            "base_url": base_url,
             "default_model": clean(connection.get("default_model") or DEFAULT_MODEL)[:120],
             "models": clean_image_models,
-            "video_models": self._models(connection.get("video_models", [])),
+            "video_models": video_models,
             "chat_models": raw_chat,
-            "all_models": self._models(connection.get("all_models", [])),
-            "detected_groups": self._models(connection.get("detected_groups", []), 20),
+            "all_models": all_models,
+            "detected_groups": detected_groups,
             "m2a_protocol": bool(connection.get("m2a_protocol")),
             "models_synced_at": clean(connection.get("models_synced_at")),
             "key_configured": bool(key),
@@ -1664,6 +1682,20 @@ class Settings:
             "model_count": len(image_models),
             "total_model_count": len(all_models),
         }
+
+    def sync_all(self) -> dict[str, Any]:
+        snap = self.snapshot()
+        ready_ids = [
+            clean(c.get("id"))
+            for c in (snap.get("connections") or [])
+            if isinstance(c, dict) and c.get("key_configured") and clean(c.get("id"))
+        ]
+        for cid in ready_ids:
+            try:
+                self.test({"connection_id": cid})
+            except Exception:
+                continue
+        return self.snapshot()
 
 
 class Gallery:
@@ -2555,11 +2587,13 @@ class Jobs:
         requested_media_type = clean(payload.get("media_type")).lower()
         model = clean(payload.get("model"))
         if not model:
-            model = "seedance2.5" if requested_media_type == "video" else "gpt-image-2"
+            model = "seedance2.6-flash" if requested_media_type == "video" else "gpt-image-2"
 
         info = resolve_model_info(model) or {}
         media_type = requested_media_type if requested_media_type in {"image", "video"} else ("video" if info.get("kind") == "video" else "image")
         prompt = clean_multiline(payload.get("prompt"))
+        draft_task_id = clean(payload.get("draft_task_id"))
+        is_upscale_video = media_type == "video" and (model == "视频超分" or (video_model_spec(model).get("modes") or [""])[0] == "upscale")
         grok_ref_mode = clean(payload.get("grok_ref_mode")).lower() or "auto"
         ordered_img_count = len(payload.get("ordered_reference_images") or []) if isinstance(payload.get("ordered_reference_images"), list) else 0
         legacy_img_count = len(payload.get("reference_images") or []) + len(payload.get("reference_asset_ids") or [])
@@ -2571,7 +2605,7 @@ class Jobs:
             and not clean(payload.get("last_frame_asset_id"))
             and (ordered_img_count if ordered_img_count > 0 else legacy_img_count) == 1
         )
-        if (not prompt and not has_single_grok_ref) or len(prompt) > 100_000:
+        if (not prompt and not has_single_grok_ref and not is_upscale_video and not draft_task_id) or len(prompt) > 100_000:
             raise ValueError("prompt is required and must not exceed 100,000 characters")
         connection = self.settings.resolve(payload.get("connection_id"), target_model=model)
 
@@ -2608,9 +2642,12 @@ class Jobs:
         max_s = int(spec.get("max_seconds") or 30)
         def_s = int(spec.get("default_seconds") or 5)
         seconds = max(min_s, min(max_s, int(payload.get("seconds") or def_s)))
-        task_mode = clean(payload.get("task_mode")).lower() or "generate"
-        if task_mode not in {"generate", "edit", "extend"} or not model.lower().startswith("seedance"):
-            task_mode = "generate"
+        supported_modes = list(spec.get("modes") or ["generate"])
+        raw_task_mode = clean(payload.get("task_mode")).lower() or ("upscale" if supported_modes[0] == "upscale" else "generate")
+        task_mode = raw_task_mode if raw_task_mode in supported_modes else supported_modes[0]
+        draft_task_id = clean(payload.get("draft_task_id"))
+        generate_audio = True if payload.get("generate_audio") is None else bool(payload.get("generate_audio"))
+        mute_voice = bool(payload.get("mute_voice"))
         grok_ref_mode = clean(payload.get("grok_ref_mode")).lower() or "auto"
         if grok_ref_mode not in {"auto", "first_frame", "reference"}:
             grok_ref_mode = "auto"
@@ -2739,20 +2776,39 @@ class Jobs:
                     reference_audios.append(val)
 
         lower_model = model.lower()
-        if lower_model.startswith("seedance") and task_mode in {"edit", "extend"}:
-            if len(reference_videos) != 1 or reference_urls or reference_audios or last_frame_url:
-                raise ValueError("Seedance 视频编辑与续拍延长模式必须且只能传入 1 段参考视频，不能同时混传图片或音频")
-            if resolution in {"1080p", "4k"}:
+        if draft_task_id:
+            if lower_model != "kling-4.5" or not draft_task_id.startswith("kd_"):
+                raise ValueError("样片一键转 1080P 正片仅支持 kling-4.5 且需传入有效的 draft_task_id（以 kd_ 开头）")
+            resolution = "1080p"
+        elif task_mode == "upscale":
+            if len(reference_videos) != 1 or reference_urls or reference_audios:
+                raise ValueError("视频超分模式请选择或上传 1 段待超分视频（最大 200 MB）")
+            resolution = "2x"
+        elif lower_model.startswith("seedance") and task_mode in {"edit", "extend"}:
+            if last_frame_url:
+                raise ValueError("视频编辑与续拍延长模式不支持同时设置尾帧")
+            if spec.get("allow_multimodal_in_edit"):
+                if len(reference_videos) < 1:
+                    raise ValueError(f"模型 {model} 视频编辑与续拍延长模式至少需要传入 1 段源视频")
+            else:
+                if len(reference_videos) != 1 or reference_urls or reference_audios:
+                    raise ValueError(f"模型 {model} 视频编辑与续拍延长模式仅支持传入 1 段源视频，不能混传图片或音频")
+            if spec.get("cap_ref_video_res_720p") and resolution in {"1080p", "4k"}:
                 resolution = "720p"
-        elif lower_model.startswith("seedance") and reference_videos and resolution in {"1080p", "4k"}:
+        elif lower_model.startswith("seedance") and reference_videos and spec.get("cap_ref_video_res_720p") and resolution in {"1080p", "4k"}:
             resolution = "720p"
+        elif lower_model == "muse-video" and task_mode == "extend":
+            if len(reference_videos) != 1 or reference_urls or reference_audios or last_frame_url:
+                raise ValueError("Muse 2.0 续拍延长（extend）模式请传入 1 段续写源视频，不要混传其他素材")
         elif lower_model == "grok-imagine-video-1.5" and resolution == "1080p" and (
             last_frame_url or len(reference_urls) > 1 or (len(reference_urls) == 1 and grok_ref_mode == "reference")
         ):
             resolution = "720p"
+        if spec.get("requires_auto_ratio_for_last_frame") and last_frame_url:
+            aspect_ratio = "Auto"
 
         max_total = int(spec.get("max_total_references", 20) or 20)
-        if (len(reference_urls) + len(reference_videos) + len(reference_audios)) > max_total:
+        if not draft_task_id and (len(reference_urls) + len(reference_videos) + len(reference_audios)) > max_total:
             raise ValueError(f"模型 {model} 单次最多支持 {max_total} 个参考素材")
 
         resume_task_id = clean(payload.get("resume_task_id"))
@@ -2762,16 +2818,21 @@ class Jobs:
         job_id = secrets.token_hex(8)
         created_at = now_iso()
         mode = (
-            task_mode
-            if task_mode != "generate"
-            else ("reference-to-video" if (reference_videos or (reference_urls and reference_audios)) else ("audio-to-video" if reference_audios else ("image-to-video" if (reference_urls or last_frame_url) else "text-to-video")))
+            "draft-upgrade"
+            if draft_task_id
+            else (
+                task_mode
+                if task_mode != "generate"
+                else ("reference-to-video" if (reference_videos or (reference_urls and reference_audios)) else ("audio-to-video" if reference_audios else ("image-to-video" if (reference_urls or last_frame_url) else "text-to-video")))
+            )
         )
         project_id = clean(payload.get("project_id")) or self.gallery.active_project_id() or "default"
+        fallback_title = "可灵 1080P 正片转正" if draft_task_id else ("2× 视频超分" if task_mode == "upscale" else payload.get("filename"))
         job = {
             "id": job_id,
             "media_type": "video",
             "project_id": project_id,
-            "name": derive_smart_job_title(prompt, payload.get("filename"), "video"),
+            "name": derive_smart_job_title(prompt, fallback_title, "video"),
             "status": "queued",
             "created_at": created_at,
             "updated_at": created_at,
@@ -2787,6 +2848,9 @@ class Jobs:
             "seconds": seconds,
             "task_mode": task_mode,
             **({"seed": seed_val} if seed_val is not None else {}),
+            **({"generate_audio": generate_audio} if spec.get("supports_audio_toggle") else {}),
+            **({"mute_voice": True} if (spec.get("supports_mute_voice") and mute_voice) else {}),
+            **({"upgraded_from_draft_id": draft_task_id} if draft_task_id else {}),
             "remote_task_id": resume_task_id,
             "count": 1,
             "concurrency": 1,
@@ -2815,6 +2879,9 @@ class Jobs:
             "last_frame": last_frame_url,
             "grok_ref_mode": grok_ref_mode,
             "seed": seed_val,
+            "generate_audio": generate_audio,
+            "mute_voice": mute_voice,
+            "draft_task_id": draft_task_id,
         }
         threading.Thread(
             target=self.run_video,
@@ -2925,6 +2992,13 @@ class Jobs:
             if result.get("failures"):
                 result_error = "; ".join(clean(item.get("error")) for item in result["failures"] if clean(item.get("error")))
             status = "completed" if return_code == 0 else "failed"
+            if return_code == 0 and isinstance(result, dict):
+                if result.get("draft_task_id"):
+                    job["draft_task_id"] = clean(result.get("draft_task_id"))
+                if result.get("draft_upgrade_expires_at"):
+                    job["draft_upgrade_expires_at"] = clean(result.get("draft_upgrade_expires_at"))
+                if result.get("last_frame_url"):
+                    job["last_frame_url"] = clean(result.get("last_frame_url"))
             if return_code != 0 and isinstance(result, dict) and "remote_task_id" in result:
                 job["remote_task_id"] = clean(result.get("remote_task_id"))
             job.update(
@@ -3362,6 +3436,8 @@ class Jobs:
             "duration_seconds": result.get("duration_seconds", 0),
             "thumbnail_url": thumbnail_url,
             "video_url": video_url,
+            "draft_task_id": clean(job.get("draft_task_id") or result.get("draft_task_id")),
+            "last_frame_url": clean(job.get("last_frame_url") or result.get("last_frame_url")),
             "error": clean(job.get("error"))[:240],
         }
 
@@ -3486,10 +3562,10 @@ class AppServer(ThreadingHTTPServer):
     def _preferred_video_model(self) -> str:
         snap = self.settings.snapshot()
         vids = snap.get("keyring", {}).get("video_models") or []
-        for candidate in ("seedance2.5", "seedance2.5-flash", "seedance2.0", "wan-3.0"):
+        for candidate in ("seedance2.6-flash", "seedance2.6", "seedance2.5", "kling-4.5", "pixverse-v7", "gemini-omni-1.2-flash", "muse-video", "happywan", "wan-3.0"):
             if candidate in vids:
                 return candidate
-        return vids[0] if vids else "seedance2.5"
+        return vids[0] if vids else "seedance2.6-flash"
 
     def catalog_snapshot(self, *, base_url: str | None = None, force: bool = False) -> dict[str, Any]:
         target_base = clean(base_url) or self.settings.snapshot().get("base_url") or DEFAULT_BASE_URL
@@ -3970,6 +4046,8 @@ class Handler(BaseHTTPRequestHandler):
                     open_output_directory(self.server.gallery.output_dir)
                     self.json_response({**self.server.storage_snapshot(), "opened": True}); return
                 raise ValueError("unknown storage action")
+            if path == "/api/connections/sync-all":
+                self.json_response(self.server.settings.sync_all()); return
             if path == "/api/connections":
                 self.json_response(self.server.settings.create(payload), HTTPStatus.CREATED); return
             connection_match = re.fullmatch(r"/api/connections/([A-Za-z0-9_-]{1,80})(?:/(activate|delete))?", path)
