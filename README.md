@@ -7,7 +7,7 @@
 <p align="center">面向创作者与开发者的开源 AI 多智能体 + 全系图像生成 + 全系视频生成 + 提示词库一体化工作台 &amp; Agent Skills。</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v1.6.1-111827" alt="Version v1.6.1" />
+  <img src="https://img.shields.io/badge/version-v1.7.0-111827" alt="Version v1.7.0" />
   <img src="https://img.shields.io/badge/Vue-3.5-42b883?logo=vuedotjs&logoColor=white" alt="Vue 3.5" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Docker-Multi--Arch-2496ED?logo=docker&logoColor=white" alt="Docker Ready" />
@@ -17,8 +17,6 @@
 <p align="center">
   <a href="https://studio.klong.lat">在线工作台 (studio.klong.lat)</a>
   &nbsp;|&nbsp; <a href="./docs/deploy.md">AI 一键部署与更新指南</a>
-  &nbsp;|&nbsp; <a href="https://docs.klong.lat">接口文档 (docs.klong.lat)</a>
-  &nbsp;|&nbsp; <a href="https://api.klong.lat/keys">获取 API 密钥</a>
 </p>
 
 ---

@@ -14,11 +14,23 @@
             <Icon icon="lucide:panel-left" width="17" height="17" />
           </button>
 
-          <button type="button" class="ka-brand-home" @click="switchView('agent')">
+          <a
+            class="ka-brand-home ka-brand-link"
+            href="https://github.com/yukkcat/klong-studio"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="GitHub 开源仓库 (yukkcat/klong-studio)"
+          >
             <span class="ka-dino-badge">
               <img src="/logo.png" alt="小恐龙" />
             </span>
             <span class="ka-brand-title">小恐龙工作台</span>
+          </a>
+
+          <button type="button" class="ka-brand-home ka-mobile-brand-btn" @click="switchView('agent')">
+            <span class="ka-dino-badge">
+              <img src="/logo.png" alt="小恐龙" />
+            </span>
             <span class="ka-mobile-nav-title">{{ mobileHeaderTitle }}</span>
           </button>
 
@@ -32,17 +44,6 @@
             <span v-if="updateAvailable" class="ka-upd-dot"></span>
             <span>{{ updateAvailable && updateStatus.latestVersion ? `v${appVersion} -> v${String(updateStatus.latestVersion).replace(/^v/i, '')}` : `v${appVersion}` }}</span>
           </button>
-
-          <ProjectFolderPopover
-            :folders="projectFolders"
-            :active-project-id="activeProjectId"
-            align="left"
-            @select="switchProjectFolder"
-            @create="createProjectFolder"
-            @rename="renameProjectFolder"
-            @delete="deleteProjectFolder"
-            @open-kl-canvas="sendCurrentFolderToKlCanvas"
-          />
         </div>
 
         <!-- Center Concentric Capsule Switcher -->
@@ -78,48 +79,6 @@
             <span class="ka-inspector-dot" :class="{ running: hasRunningInspectorJob }"></span>
             <span>执行台</span>
           </button>
-
-          <button
-            type="button"
-            class="ka-ghost-icon hide-mobile"
-            title="打开 KL 无限画布 (space.klong.lat) 并同步当前项目素材"
-            aria-label="KL 画布"
-            @click="sendCurrentFolderToKlCanvas"
-          >
-            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="22" x2="2" y1="6" y2="6"/><line x1="22" x2="2" y1="18" y2="18"/><line x1="6" x2="6" y1="2" y2="22"/><line x1="18" x2="18" y1="2" y2="22"/></svg>
-          </button>
-
-          <button
-            type="button"
-            class="ka-ghost-icon hide-mobile"
-            :title="runtimeMode === 'local' ? '本地智能体连接与一键复制 AI 配置文案' : '本机 CLI 联动与一键挂载 Skill'"
-            aria-label="智能体与本地联动"
-            @click="openAgentSetupModal(activeView === 'agent' && agentEngine !== 'api' ? agentEngine : 'all')"
-          >
-            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
-          </button>
-
-          <a
-            class="ka-ghost-icon hide-tablet"
-            href="https://docs.klong.lat"
-            target="_blank"
-            rel="noreferrer"
-            title="使用与接口文档 (docs.klong.lat)"
-            aria-label="文档"
-          >
-            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
-          </a>
-
-          <a
-            class="ka-ghost-icon hide-tablet"
-            href="https://github.com/yukkcat/klong-studio"
-            target="_blank"
-            rel="noreferrer"
-            title="GitHub 开源仓库 (yukkcat/klong-studio)"
-            aria-label="GitHub 开源仓库"
-          >
-            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
-          </a>
 
           <button
             type="button"
@@ -1075,7 +1034,7 @@
                   <button
                     type="button"
                     class="ka-link"
-                    title="打开内置轻量微画布：支持跨文件夹拼贴摆位、运镜箭头与局部涂抹重绘蒙版"
+                    title="打开内置轻量微画布：支持多图拼贴摆位、运镜箭头与局部涂抹重绘蒙版"
                     @click="openCanvasComposerFromImage"
                   >
                     画布构图
@@ -1162,9 +1121,8 @@
               <div v-if="imageAssetPickerOpen && allImageAssets.length" style="padding: 8px; background: var(--st-inset); border-radius: 10px; display: flex; flex-direction: column; gap: 7px">
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap">
                   <div class="ka-picker-scope-bar">
-                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'current' }" @click="refPickerScope = 'current'">当前文件夹</button>
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部作品</button>
                     <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'starred' }" @click="refPickerScope = 'starred'">星标常用</button>
-                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部文件夹</button>
                   </div>
                   <small style="font-size: 11px; color: var(--st-text-3)">点选追加参考</small>
                 </div>
@@ -1193,7 +1151,7 @@
                   </div>
                 </div>
                 <div v-else style="font-size: 11.5px; color: var(--st-text-3); padding: 4px 2px">
-                  {{ refPickerScope === 'starred' ? '暂无星标图片，可在作品右上角点星标跨夹收藏' : '当前文件夹暂无图片，可切换至「全部文件夹」跨夹选用' }}
+                  {{ refPickerScope === 'starred' ? '暂无星标图片，可在作品右上角点星标收藏常用参考' : '作品库暂无图片' }}
                 </div>
               </div>
             </div>
@@ -1463,23 +1421,13 @@
                   :items="imageHistoryItems"
                   :active-id="job?.id || ''"
                   media-type="image"
-                  wall-label="本文件夹作品墙"
-                  panel-title="当前文件夹记录"
+                  wall-label="近期作品墙"
+                  panel-title="生图创作记录"
                   @select="onPickImageHistory"
                   @refill="refillFromImageHistory"
                   @delete="deleteHistoryJobItem"
                   @delete-many="deleteHistoryJobIds"
                 />
-                <button
-                  v-if="boardImageAssets.length"
-                  type="button"
-                  class="ka-btn sm"
-                  title="将当前画面复制并打开 space.klong.lat KL 无限画布编排"
-                  @click="sendCurrentFolderToKlCanvas"
-                >
-                  <Icon icon="lucide:external-link" width="12.5" height="12.5" />
-                  <span>KL 画布</span>
-                </button>
                 <button v-if="job" type="button" class="ka-btn sm" @click="job = null">返回作品流</button>
               </div>
             </header>
@@ -1709,11 +1657,11 @@
                 </div>
               </template>
 
-              <!-- Continuous Folder Artwork Wall: stays visible right below active batch so consecutive generations accumulate naturally -->
+              <!-- Continuous Recent Artwork Wall -->
               <template v-if="folderFeedImageAssets.length">
                 <div v-if="job" class="ka-folder-feed-divider">
-                  <span><strong>{{ activeProjectName }}</strong> 文件夹已沉淀作品 ({{ folderFeedImageAssets.length }})</span>
-                  <small style="color: var(--st-text-3)">点星标可跨文件夹随时引用</small>
+                  <span>近期已生成作品 ({{ folderFeedImageAssets.length }})</span>
+                  <small style="color: var(--st-text-3)">点星标可收藏常用参考</small>
                 </div>
                 <div class="ka-true-masonry">
                   <div
@@ -1757,7 +1705,7 @@
                           type="button"
                           class="ka-card-top-btn"
                           :class="{ 'is-starred': Boolean(img.starred) }"
-                          :title="img.starred ? '取消星标常用' : '设为星标常用（支持跨文件夹一键引用）'"
+                          :title="img.starred ? '取消星标常用' : '设为星标常用'"
                           @click="toggleStarAsset(img)"
                         >
                           <Icon :icon="img.starred ? 'lucide:star-filled' : 'lucide:star'" width="13" height="13" />
@@ -1825,8 +1773,8 @@
               </template>
 
               <div v-else-if="!job" class="ka-stage-placeholder">
-                <Icon icon="lucide:folder-open" width="24" height="24" />
-                <span>当前文件夹「{{ activeProjectName }}」暂无画作，在左侧配置提示词后点击「立即生成」，连续出图会自动沉淀在此文件夹内</span>
+                <Icon icon="lucide:image" width="24" height="24" />
+                <span>暂无近期画作，在左侧输入提示词后点击「立即生成」开始创作</span>
               </div>
             </div>
           </div>
@@ -1973,9 +1921,8 @@
                 </div>
                 <div v-if="videoVideoAssetPickerOpen && allVideoAssets.length" style="padding: 8px; background: var(--st-bg); border-radius: 10px; display: flex; flex-direction: column; gap: 7px">
                   <div class="ka-picker-scope-bar" style="align-self: flex-start">
-                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'current' }" @click="refPickerScope = 'current'">当前文件夹</button>
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部作品</button>
                     <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'starred' }" @click="refPickerScope = 'starred'">星标常用</button>
-                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部文件夹</button>
                   </div>
                   <div v-if="scopedPickerVideos.length" class="ka-ref-grid">
                     <div
@@ -2104,7 +2051,7 @@
                   <div class="ka-label" style="gap: 6px">
                     <span style="white-space: nowrap">{{ totalVideoRefImages > 0 ? `参考图 (${totalVideoRefImages}/${maxVideoRefImages})` : '首帧 / 参考图' }}</span>
                     <div style="display: inline-flex; align-items: center; gap: 8px; white-space: nowrap">
-                      <button type="button" class="ka-link" title="用微画布跨夹拼贴首帧或绘制镜头运动方向箭头" @click="openCanvasComposerFromVideo">
+                      <button type="button" class="ka-link" title="用微画布拼贴首帧或绘制镜头运动方向箭头" @click="openCanvasComposerFromVideo">
                         画布
                       </button>
                       <button v-if="allImageAssets.length" type="button" class="ka-link" @click="videoAssetPickerOpen = !videoAssetPickerOpen">
@@ -2226,9 +2173,8 @@
 
               <div v-if="videoAssetPickerOpen && allImageAssets.length" style="margin-top: -4px; padding: 8px; background: var(--st-inset); border-radius: 10px; display: flex; flex-direction: column; gap: 7px">
                 <div class="ka-picker-scope-bar" style="align-self: flex-start">
-                  <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'current' }" @click="refPickerScope = 'current'">当前文件夹</button>
+                  <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部作品</button>
                   <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'starred' }" @click="refPickerScope = 'starred'">星标常用</button>
-                  <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部文件夹</button>
                 </div>
                 <div v-if="scopedPickerImages.length" class="ka-ref-grid">
                   <div
@@ -2254,7 +2200,7 @@
                     </button>
                   </div>
                 </div>
-                <div v-else style="font-size: 11.5px; color: var(--st-text-3)">暂无匹配图片，可切至「全部文件夹」选用</div>
+                <div v-else style="font-size: 11.5px; color: var(--st-text-3)">{{ refPickerScope === 'starred' ? '暂无星标图片，可在作品右上角点星标收藏' : '作品库暂无图片' }}</div>
               </div>
 
               <div v-if="videoImageUrlOpen" style="display: flex; gap: 6px; margin-top: -4px">
@@ -2355,9 +2301,8 @@
                 </div>
                 <div v-if="videoVideoAssetPickerOpen && allVideoAssets.length" style="padding: 8px; background: var(--st-inset); border-radius: 10px; display: flex; flex-direction: column; gap: 7px">
                   <div class="ka-picker-scope-bar" style="align-self: flex-start">
-                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'current' }" @click="refPickerScope = 'current'">当前文件夹</button>
+                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部作品</button>
                     <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'starred' }" @click="refPickerScope = 'starred'">星标常用</button>
-                    <button type="button" class="ka-scope-pill" :class="{ active: refPickerScope === 'all' }" @click="refPickerScope = 'all'">全部文件夹</button>
                   </div>
                   <div v-if="scopedPickerVideos.length" class="ka-ref-grid">
                     <div
@@ -2383,7 +2328,7 @@
                       </button>
                     </div>
                   </div>
-                  <div v-else style="font-size: 11.5px; color: var(--st-text-3)">暂无匹配视频，可切至「全部文件夹」选用</div>
+                  <div v-else style="font-size: 11.5px; color: var(--st-text-3)">{{ refPickerScope === 'starred' ? '暂无星标视频' : '作品库暂无视频' }}</div>
                 </div>
                 <div v-if="videoVideoUrlOpen" style="display: flex; gap: 6px">
                   <input
@@ -2793,8 +2738,8 @@
 
               <div v-if="boardVideoAssets.length">
                 <div style="font-size: 12px; color: var(--st-text-3); margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between">
-                  <span>当前文件夹「{{ activeProjectName }}」生成样片 ({{ boardVideoAssets.length }})</span>
-                  <small>点星标可跨夹快速引用</small>
+                  <span>近期生成样片 ({{ boardVideoAssets.length }})</span>
+                  <small>点星标可收藏常用参考</small>
                 </div>
                 <div class="ka-video-samples-grid">
                   <article v-for="vid in boardVideoAssets" :key="vid.id" class="ka-art-card" style="margin-bottom: 0; cursor: pointer" @click="openGalleryImage(vid)">
@@ -2996,15 +2941,6 @@
                 </div>
 
                 <CustomSelect
-                  v-model="galleryProjectFilter"
-                  :options="galleryProjectFilterOptions"
-                  variant="compact"
-                  :searchable="false"
-                  :min-menu-width="160"
-                  @update:model-value="resetGallery(1)"
-                />
-
-                <CustomSelect
                   v-model="gallerySort"
                   :options="gallerySortOptions"
                   variant="compact"
@@ -3067,7 +3003,7 @@
             </div>
 
             <div v-else-if="!loadingGallery" style="padding: 64px 20px; text-align: center; color: var(--st-text-3); font-size: 13px">
-              当前暂无归档作品
+              {{ galleryMediaType === 'starred' ? '当前暂无星标收藏作品' : '当前暂无作品记录' }}
             </div>
 
             <div v-if="galleryPageCount > 1" style="display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 12px">
@@ -3117,6 +3053,16 @@
       :update-available="updateAvailable"
       :updating-system="updatingSystem"
       :format-bytes-fn="formatBytes"
+      :agent-setup-tab="agentSetupTab"
+      :agent-setup-tab-options="agentSetupTabOptions"
+      :local-cli-runtimes="localCliRuntimes"
+      :selected-setup-runtime="selectedSetupRuntime"
+      :current-setup-prompt-text="currentSetupPromptText"
+      :copied-setup-prompt="copiedSetupPrompt"
+      :cli-custom-path-draft="cliCustomPathDraft"
+      :probing-cli-runtimes="probingCliRuntimes"
+      :installing-cli-runtime="installingCliRuntime"
+      :agent-engine="agentEngine"
       @close="closeConnection"
       @update:section="settingsSection = $event"
       @new-connection="startNewConnection"
@@ -3136,12 +3082,17 @@
       @update:network-retries="setNetworkRetries($event)"
       @check-updates="checkForUpdates(true)"
       @run-update="runOneClickUpdate"
+      @switch-agent-tab="onSwitchAgentSetupTab($event)"
+      @copy-ai-prompt="copyAiSetupPrompt"
+      @pick-agent-engine="onPickAgentEngine($event); closeConnection()"
+      @update:cli-custom-path-draft="cliCustomPathDraft = $event"
+      @refresh-all-cli="refreshAllCliRuntimes"
+      @save-detect-cli="saveAndDetectCliEngine"
+      @install-cli="installAndConnectCliEngine"
     />
 
     <CanvasComposerModal
       :open="canvasComposerOpen"
-      :active-project-id="activeProjectId"
-      :folders="projectFolders"
       :assets="allMediaAssets"
       :initial-assets="canvasInitialAssets"
       :initial-ratio="canvasInitialRatio"
@@ -3149,7 +3100,6 @@
       @apply-image="onCanvasApplyToImage"
       @apply-video="onCanvasApplyToVideo"
       @save-gallery="onCanvasSaveGallery"
-      @send-kl-canvas="onCanvasSendToKlCanvas"
     />
 
     <!-- Lightbox Media Viewer -->
@@ -3287,9 +3237,6 @@
                     <button type="button" class="ka-btn" style="flex: 1" @click="openCanvasForAsset(selectedImage); closeImageViewer()">
                       <Icon icon="lucide:paintbrush" width="14" height="14" />画布精修
                     </button>
-                    <button type="button" class="ka-btn" style="flex: 1" @click="sendAssetToKlCanvas(selectedImage)">
-                      <Icon icon="lucide:external-link" width="14" height="14" />KL 画布
-                    </button>
                   </div>
                 </template>
                 <template v-else>
@@ -3370,182 +3317,6 @@
       </div>
     </Transition>
 
-    <!-- Native CLI Agent Setup & One-Click Send-to-AI Auto-Config Modal -->
-    <Transition name="ka-dialog">
-      <div v-if="agentSetupOpen" class="ka-backdrop" @mousedown.self="agentSetupOpen = false">
-        <section class="ka-modal ka-modal-compact" role="dialog" aria-modal="true" aria-label="本地智能体连接与 AI 自动配置">
-          <header class="ka-modal-head">
-            <div style="display: flex; align-items: center; gap: 8px">
-              <strong style="font-size: 15px">本地智能体连接与 AI 自动配置</strong>
-              <span v-if="selectedSetupRuntime" class="ka-pill" :class="{ ok: selectedSetupRuntime.available }">
-                {{ selectedSetupRuntime.available ? '已就绪' : (selectedSetupRuntime.badge || '待连接') }}
-              </span>
-            </div>
-            <button type="button" class="ka-icon-btn" @click="agentSetupOpen = false">
-              <Icon icon="lucide:x" width="15" height="15" />
-            </button>
-          </header>
-
-          <div class="ka-modal-tabs-wrap">
-            <SegmentedTabs
-              :model-value="agentSetupTab"
-              :options="agentSetupTabOptions"
-              full-width
-              @update:model-value="onSwitchAgentSetupTab($event)"
-            />
-          </div>
-
-          <form class="ka-modal-main" @submit.prevent="saveAndDetectCliEngine">
-            <!-- Security & High-Privilege Boundary Warning -->
-            <div class="ka-security-notice" role="note">
-              <div class="ka-security-notice-head">
-                <Icon icon="lucide:shield-alert" width="14.5" height="14.5" style="flex-shrink: 0" />
-                <strong>本地部署高权限与安全边界提醒</strong>
-              </div>
-              <ul class="ka-security-notice-list">
-                <li><strong>日常创作免本地部署</strong>：仅需对话、生图与生成视频时，直接使用云端网页版即可（浏览器沙盒隔离，零本机权限）。</li>
-                <li><strong>本机终端高权限</strong>：本地 Python 版会直接调用你电脑上的 <code>Codex / Claude Code / Antigravity</code> CLI，具备读写本地输出目录、执行脚本及复用本机登录凭证的权限。</li>
-                <li><strong>严禁暴露至公网</strong>：本地版已锁定 <code>127.0.0.1</code> 本机回环自用，<strong>切勿通过内网穿透或反向代理对外开放</strong>；远程服务器部署请一律使用无宿主机权限的 Docker 容器版。</li>
-              </ul>
-            </div>
-
-            <!-- Featured Card: One-Click Copy Prompt to Send to AI -->
-            <div class="ka-ai-setup-card">
-              <div class="ka-ai-setup-head">
-                <div class="ka-ai-setup-title">
-                  <Icon icon="lucide:wand-sparkles" width="15" height="15" />
-                  <span>一键复制受控提示词，发给本机 AI 按需配置</span>
-                </div>
-                <button
-                  type="button"
-                  class="ka-btn sm primary"
-                  @click="copyAiSetupPrompt"
-                >
-                  <Icon :icon="copiedSetupPrompt ? 'lucide:check' : 'lucide:copy'" width="13" height="13" />
-                  <span>{{ copiedSetupPrompt ? '已复制！去粘贴发给 AI' : '复制受控配置文案' }}</span>
-                </button>
-              </div>
-              <p class="ka-ai-setup-desc">
-                {{
-                  runtimeMode === 'browser'
-                    ? '下方提示词已内置「先列清单确认、禁用 sudo 提权、锁死 127.0.0.1 回环」三重约束。若你确认要在个人电脑联动本机 CLI，可复制发给本地 AI 助手按需执行：'
-                    : '下方提示词已内置「先列清单确认、禁用 sudo 提权、工作目录隔离」安全约束。可粘贴发给本机 Antigravity、Codex 或 Claude Code 按确认流程挂载 Skill：'
-                }}
-              </p>
-              <pre class="ka-ai-setup-pre">{{ currentSetupPromptText }}</pre>
-            </div>
-
-            <!-- Overview Tab: All Local Engines Status -->
-            <div v-if="agentSetupTab === 'all'" class="ka-setup-runtime-list">
-              <div
-                v-for="rt in localCliRuntimes"
-                :key="rt.id"
-                class="ka-setup-runtime-row"
-              >
-                <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
-                  <div style="display: flex; align-items: center; gap: 7px">
-                    <strong style="font-size: 13px">{{ rt.name }}</strong>
-                    <span class="ka-pill" :class="{ ok: rt.available }">
-                      {{ rt.available ? '已就绪' : (rt.badge || '待连接') }}
-                    </span>
-                    <span v-if="rt.available && rt.default_model" style="font-size: 11.5px; color: var(--st-text-3); font-family: ui-monospace, SFMono-Regular, Menlo, monospace">
-                      默认 {{ rt.default_model }}
-                    </span>
-                  </div>
-                  <span style="font-size: 11.5px; color: var(--st-text-3)">
-                    {{ rt.available ? '支持工作台内直接切换模型与思考档位' : '复制上方文案发给 AI，或切到对应标签一键安装' }}
-                  </span>
-                </div>
-                <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0">
-                  <button
-                    v-if="rt.available && agentEngine !== rt.id"
-                    type="button"
-                    class="ka-btn sm primary"
-                    @click="onPickAgentEngine(String(rt.id)); agentSetupOpen = false"
-                  >
-                    切换使用
-                  </button>
-                  <button
-                    type="button"
-                    class="ka-btn sm"
-                    @click="onSwitchAgentSetupTab(rt.id as AgentSetupTabId)"
-                  >
-                    {{ rt.available ? '路径设置' : '单独配置' }}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Specific Engine Tab: Desktop Note + Custom Path / Auto Install -->
-            <template v-else-if="selectedSetupRuntime">
-              <div
-                v-if="selectedSetupRuntime.desktop_note"
-                style="padding: 10px 13px; border-radius: 12px; background: var(--st-inset); border: 1px solid var(--st-border); font-size: 12px; color: var(--st-text-2); line-height: 1.6"
-              >
-                {{ selectedSetupRuntime.desktop_note }}
-              </div>
-
-              <div v-if="runtimeMode === 'local'" class="ka-field">
-                <label class="ka-label">
-                  <span>自定义可执行文件路径</span>
-                  <small style="font-weight: 400; color: var(--st-text-3)">可选，安装在非标准目录时填写</small>
-                </label>
-                <input
-                  v-model="cliCustomPathDraft"
-                  class="ka-input"
-                  :placeholder="`例如 ~/.local/bin/${selectedSetupRuntime.id === 'claude' ? 'claude' : selectedSetupRuntime.id}`"
-                />
-              </div>
-            </template>
-
-            <div class="ka-modal-foot" style="justify-content: flex-end; flex-wrap: wrap">
-              <button type="button" class="ka-btn" :disabled="probingCliRuntimes || installingCliRuntime" @click="agentSetupOpen = false">关闭</button>
-              <template v-if="runtimeMode === 'local' && agentSetupTab === 'all'">
-                <button
-                  type="button"
-                  class="ka-btn primary"
-                  :disabled="probingCliRuntimes"
-                  @click="refreshAllCliRuntimes"
-                >
-                  <Icon :icon="probingCliRuntimes ? 'lucide:loader-circle' : 'lucide:refresh-cw'" :class="{ spin: probingCliRuntimes }" width="13" height="13" />
-                  <span>{{ probingCliRuntimes ? '正在检测…' : '重新检测全部智能体' }}</span>
-                </button>
-              </template>
-              <template v-else-if="runtimeMode === 'local' && selectedSetupRuntime">
-                <button
-                  type="submit"
-                  class="ka-btn"
-                  :class="{ primary: selectedSetupRuntime.available && !cliCustomPathDraft.trim() }"
-                  :disabled="probingCliRuntimes || installingCliRuntime"
-                >
-                  <Icon :icon="probingCliRuntimes ? 'lucide:loader-circle' : 'lucide:refresh-cw'" :class="{ spin: probingCliRuntimes }" width="13" height="13" />
-                  <span>{{ probingCliRuntimes ? '正在检测…' : (cliCustomPathDraft.trim() ? '保存路径并重测' : '重新检测') }}</span>
-                </button>
-                <button
-                  v-if="!selectedSetupRuntime.available && selectedSetupRuntime.can_auto_install"
-                  type="button"
-                  class="ka-btn primary"
-                  :disabled="installingCliRuntime || probingCliRuntimes"
-                  @click="installAndConnectCliEngine"
-                >
-                  <Icon :icon="installingCliRuntime ? 'lucide:loader-circle' : 'lucide:download'" :class="{ spin: installingCliRuntime }" width="14" height="14" />
-                  <span>{{ installingCliRuntime ? '正在自动安装桥接器…' : '工作台直接自动安装' }}</span>
-                </button>
-                <button
-                  v-else-if="selectedSetupRuntime.available && agentEngine !== selectedSetupRuntime.id"
-                  type="button"
-                  class="ka-btn primary"
-                  @click="onPickAgentEngine(String(selectedSetupRuntime.id)); agentSetupOpen = false"
-                >
-                  <span>切换至 {{ selectedSetupRuntime.name }}</span>
-                </button>
-              </template>
-            </div>
-          </form>
-        </section>
-      </div>
-    </Transition>
-
     <!-- Confirmation Dialog -->
     <Transition name="ka-dialog">
       <div v-if="confirmation" class="ka-backdrop" @mousedown.self="resolveConfirmation(false)">
@@ -3589,7 +3360,6 @@ import packageInfo from '../package.json'
 import AgentInspector, { type InspectorEntry } from './components/AgentInspector.vue'
 import CanvasComposerModal from './components/CanvasComposerModal.vue'
 import CustomSelect, { type SelectOption } from './components/CustomSelect.vue'
-import ProjectFolderPopover, { type ProjectFolderItem } from './components/ProjectFolderPopover.vue'
 import PromptMentionPopover, { type MentionAssetItem } from './components/PromptMentionPopover.vue'
 import SegmentedTabs, { type TabOption } from './components/SegmentedTabs.vue'
 import SettingsModal from './components/SettingsModal.vue'
@@ -3716,7 +3486,7 @@ type ConnectionProfile = {
   is_preset?: boolean
 }
 
-type SettingsTab = 'connections' | 'storage' | 'updates'
+type SettingsTab = 'connections' | 'storage' | 'agents' | 'updates'
 type WorkspaceView = 'agent' | 'create' | 'video' | 'prompts' | 'gallery'
 type ColorTheme = 'light' | 'dark'
 type ReferenceImage = { id: string; file: File; previewUrl: string; name?: string }
@@ -3814,7 +3584,7 @@ const headerNavOptions: TabOption<WorkspaceView>[] = [
   { value: 'create', label: '图片', icon: 'lucide:image' },
   { value: 'video', label: '视频', icon: 'lucide:clapperboard' },
   { value: 'prompts', label: '提示词集', icon: 'lucide:book-open' },
-  { value: 'gallery', label: '作品归档', icon: 'lucide:layers' },
+  { value: 'gallery', label: '作品库', icon: 'lucide:layers' },
 ]
 
 const mobileTabOptions: TabOption<WorkspaceView>[] = [
@@ -3822,7 +3592,7 @@ const mobileTabOptions: TabOption<WorkspaceView>[] = [
   { value: 'create', label: '图片', icon: 'lucide:image' },
   { value: 'video', label: '视频', icon: 'lucide:clapperboard' },
   { value: 'prompts', label: '提示词', icon: 'lucide:book-open' },
-  { value: 'gallery', label: '归档', icon: 'lucide:layers' },
+  { value: 'gallery', label: '作品库', icon: 'lucide:layers' },
 ]
 
 const mobileHeaderTitle = computed(() => {
@@ -3832,7 +3602,7 @@ const mobileHeaderTitle = computed(() => {
   if (activeView.value === 'create') return '图片创作'
   if (activeView.value === 'video') return '视频创作'
   if (activeView.value === 'prompts') return '提示词集'
-  return '作品归档'
+  return '作品库'
 })
 
 const primaryImageRatios: Exclude<ImageRatio, 'auto'>[] = ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9']
@@ -3934,7 +3704,6 @@ const effortByEngine = reactive<Record<string, string>>((() => {
   try { return JSON.parse(window.localStorage.getItem(agentEffortStorageKey) || '{}') || {} } catch { return {} }
 })())
 const agentSetupPrompts = reactive<Record<string, string>>({})
-const agentSetupOpen = ref(false)
 const agentSetupTab = ref<AgentSetupTabId>('all')
 const copiedSetupPrompt = ref(false)
 const cliCustomPathDraft = ref('')
@@ -4044,7 +3813,7 @@ const loadSentinel = ref<HTMLElement | null>(null)
 const filters = reactive({ keyword: '', source: 'all', category: 'all' })
 const broken = reactive(new Set<string>())
 
-const galleryMediaType = ref<'all' | 'image' | 'video'>('all')
+const galleryMediaType = ref<'all' | 'image' | 'video' | 'starred'>('all')
 const galleryItems = ref<GalleryItem[]>([])
 const galleryKeyword = ref('')
 const gallerySort = ref('created_desc')
@@ -4129,12 +3898,9 @@ const syncedCounts = computed(() => ({
   chat: testedChatModels.value.length || editingConnection.value?.chat_models?.length || 0,
 }))
 
-// Project Folders, Cross-Folder Scope, Built-in Micro-Canvas & Prompt Skill State
-const projectFolders = ref<ProjectFolderItem[]>([{ id: 'default', name: '默认项目', image_count: 0, video_count: 0 }])
-const activeProjectId = ref<string>('default')
+// Unified Local Media Library, Starred Scope, Built-in Micro-Canvas & Prompt Skill State
 const allMediaAssets = ref<GalleryItem[]>([])
-const refPickerScope = ref<'current' | 'starred' | 'all'>('current')
-const galleryProjectFilter = ref<string>('all')
+const refPickerScope = ref<'starred' | 'all'>('all')
 
 const canvasComposerOpen = ref(false)
 const canvasInitialAssets = ref<Array<{ url: string; name?: string }>>([])
@@ -4147,29 +3913,19 @@ const promptSkillResult = ref<Record<string, any> | null>(null)
 const promptViewerTwist = ref('')
 const promptUnlockBusy = ref(false)
 
-const activeProjectName = computed(() => (
-  projectFolders.value.find((f) => f.id === activeProjectId.value)?.name || '默认项目'
-))
-
-const galleryProjectFilterOptions = computed<SelectOption[]>(() => [
-  { value: 'all', label: '全部文件夹' },
-  { value: '__starred__', label: '星标常用' },
-  ...projectFolders.value.map((f) => ({ value: f.id, label: `文件夹：${f.name}` })),
-])
-
 const imageHistoryItems = computed(() => (
-  jobHistory.value.filter((item) => item.media_type !== 'video' && (item.project_id || 'default') === activeProjectId.value)
+  jobHistory.value.filter((item) => item.media_type !== 'video')
 ))
 const videoHistoryItems = computed(() => (
-  jobHistory.value.filter((item) => item.media_type === 'video' && (item.project_id || 'default') === activeProjectId.value)
+  jobHistory.value.filter((item) => item.media_type === 'video')
 ))
 const allImageAssets = computed(() => allMediaAssets.value.filter((item) => item.media_type !== 'video'))
 const allVideoAssets = computed(() => allMediaAssets.value.filter((item) => item.media_type === 'video'))
 const boardImageAssets = computed(() => (
-  boardAssets.value.filter((item) => item.media_type !== 'video' && (item.project_id || 'default') === activeProjectId.value)
+  boardAssets.value.filter((item) => item.media_type !== 'video')
 ))
 const boardVideoAssets = computed(() => (
-  boardAssets.value.filter((item) => item.media_type === 'video' && (item.project_id || 'default') === activeProjectId.value)
+  boardAssets.value.filter((item) => item.media_type === 'video')
 ))
 const folderFeedImageAssets = computed(() => {
   const activeBatchIds = new Set(
@@ -4177,16 +3933,16 @@ const folderFeedImageAssets = computed(() => {
   )
   return boardImageAssets.value.filter((item) => !activeBatchIds.has(String(item.id)))
 })
-const scopedPickerImages = computed(() => {
-  if (refPickerScope.value === 'starred') return allImageAssets.value.filter((i) => Boolean(i.starred))
-  if (refPickerScope.value === 'current') return allImageAssets.value.filter((i) => (i.project_id || 'default') === activeProjectId.value)
-  return allImageAssets.value
-})
-const scopedPickerVideos = computed(() => {
-  if (refPickerScope.value === 'starred') return allVideoAssets.value.filter((i) => Boolean(i.starred))
-  if (refPickerScope.value === 'current') return allVideoAssets.value.filter((i) => (i.project_id || 'default') === activeProjectId.value)
-  return allVideoAssets.value
-})
+const scopedPickerImages = computed(() => (
+  refPickerScope.value === 'starred'
+    ? allImageAssets.value.filter((i) => Boolean(i.starred))
+    : allImageAssets.value
+))
+const scopedPickerVideos = computed(() => (
+  refPickerScope.value === 'starred'
+    ? allVideoAssets.value.filter((i) => Boolean(i.starred))
+    : allVideoAssets.value
+))
 
 const isAgentRunning = computed(() => (
   sendingAgent.value
@@ -4932,10 +4688,11 @@ const balancedPromptColumns = computed(() => (
   ))
 ))
 
-const galleryMediaTabOptions = computed<TabOption<'all' | 'image' | 'video'>[]>(() => [
+const galleryMediaTabOptions = computed<TabOption<'all' | 'image' | 'video' | 'starred'>[]>(() => [
   { value: 'all', label: `全部 (${storageStatus.image_count || 0})` },
   { value: 'image', label: `图像 (${storageStatus.photo_count ?? storageStatus.image_count ?? 0})` },
   { value: 'video', label: `视频 (${storageStatus.video_count ?? 0})` },
+  { value: 'starred', label: '星标' },
 ])
 
 function downloadHref(url: string) {
@@ -5567,7 +5324,7 @@ function openAgentSetupModal(tab: AgentSetupTabId | string = 'all') {
   } else {
     cliCustomPathDraft.value = ''
   }
-  agentSetupOpen.value = true
+  openSettings('agents')
 }
 
 function onSwitchAgentSetupTab(nextTab: AgentSetupTabId) {
@@ -5658,7 +5415,7 @@ async function saveAndDetectCliEngine() {
         agentEngine.value = refreshed.id as AgentEngineId
         syncCliModelAndEffort(agentEngine.value)
         try { window.localStorage.setItem(agentEngineStorageKey, refreshed.id) } catch {}
-        agentSetupOpen.value = false
+        closeConnection()
         showToast('success', `已连接 ${agentDisplayName(String(refreshed.id))}`)
       } else {
         showToast('warning', `暂未检测到可用的 ${agentDisplayName(String(target.id))} 命令行桥接器`)
@@ -5691,7 +5448,7 @@ async function installAndConnectCliEngine() {
         agentEngine.value = refreshed.id as AgentEngineId
         syncCliModelAndEffort(agentEngine.value)
         try { window.localStorage.setItem(agentEngineStorageKey, refreshed.id) } catch {}
-        agentSetupOpen.value = false
+        closeConnection()
         showToast('success', `已自动安装并连接 ${agentDisplayName(String(refreshed.id))}`)
       } else {
         showToast('warning', `${agentDisplayName(String(target.id))} 安装完成但尚未在 PATH 中就绪，请点击重新检测`)
@@ -6075,7 +5832,7 @@ async function rerunInspectorEntry(entry: InspectorEntry) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           media_type: 'video',
-          project_id: activeProjectId.value,
+          project_id: 'default',
           model: targetModel,
           ...(targetConnId ? { connection_id: targetConnId } : {}),
           prompt: promptText,
@@ -6150,7 +5907,7 @@ async function rerunInspectorEntry(entry: InspectorEntry) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           media_type: 'image',
-          project_id: activeProjectId.value,
+          project_id: 'default',
           model: targetModel,
           ...(targetConnId ? { connection_id: targetConnId } : {}),
           prompt: promptText,
@@ -6462,98 +6219,6 @@ async function loadCatalog() {
   } catch {}
 }
 
-async function loadProjects() {
-  try {
-    const snap = await api('/api/projects')
-    if (Array.isArray(snap?.items) && snap.items.length) {
-      projectFolders.value = snap.items
-    }
-    if (snap?.active_project_id) {
-      activeProjectId.value = String(snap.active_project_id)
-    }
-  } catch {}
-}
-
-async function switchProjectFolder(projectId: string) {
-  if (!projectId || projectId === activeProjectId.value) return
-  try {
-    const snap = await api('/api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'select', id: projectId }),
-    })
-    projectFolders.value = snap.items || projectFolders.value
-    activeProjectId.value = snap.active_project_id || projectId
-    if (!isImageJobRunning.value) job.value = null
-    if (!isVideoJobRunning.value) videoJob.value = null
-    await Promise.all([loadBoardAssets(), loadJobHistory(true)])
-    if (activeView.value === 'gallery') void resetGallery(1)
-    showToast('info', `已切换至项目文件夹「${activeProjectName.value}」`)
-  } catch (error: any) {
-    showToast('error', error.message)
-  }
-}
-
-async function createProjectFolder(name: string) {
-  try {
-    const snap = await api('/api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'create', name }),
-    })
-    projectFolders.value = snap.items || projectFolders.value
-    activeProjectId.value = snap.active_project_id || activeProjectId.value
-    if (!isImageJobRunning.value) job.value = null
-    if (!isVideoJobRunning.value) videoJob.value = null
-    await Promise.all([loadBoardAssets(), loadJobHistory(true)])
-    showToast('success', `已创建并切入文件夹「${name}」`)
-  } catch (error: any) {
-    showToast('error', error.message)
-  }
-}
-
-async function renameProjectFolder(payload: { id: string; name: string }) {
-  try {
-    const snap = await api('/api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'rename', id: payload.id, name: payload.name }),
-    })
-    projectFolders.value = snap.items || projectFolders.value
-    showToast('success', '文件夹已重命名')
-  } catch (error: any) {
-    showToast('error', error.message)
-  }
-}
-
-async function deleteProjectFolder(folder: ProjectFolderItem) {
-  if (folder.id === 'default') return
-  const count = (folder.image_count || 0) + (folder.video_count || 0)
-  const confirmed = await requestConfirmation({
-    title: `移除文件夹「${folder.name}」？`,
-    message: count > 0
-      ? `该文件夹内的 ${count} 件作品不会丢失，将自动移回「默认项目」。`
-      : '该空文件夹将被移除。',
-    confirmLabel: '确认移除',
-    tone: 'neutral',
-  })
-  if (!confirmed) return
-  try {
-    const snap = await api('/api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'delete', id: folder.id }),
-    })
-    projectFolders.value = snap.items || projectFolders.value
-    activeProjectId.value = snap.active_project_id || 'default'
-    await Promise.all([loadBoardAssets(), loadJobHistory(true)])
-    if (activeView.value === 'gallery') void resetGallery(1)
-    showToast('success', '已移除文件夹，作品已保留')
-  } catch (error: any) {
-    showToast('error', error.message)
-  }
-}
-
 async function toggleStarAsset(asset: Record<string, any>) {
   const id = String(asset?.id || '').trim()
   if (!id) return
@@ -6569,7 +6234,7 @@ async function toggleStarAsset(asset: Record<string, any>) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'star', scope: 'ids', ids: [id], starred: nextStar }),
     })
-    showToast('info', nextStar ? '已加入星标常用（可跨文件夹一键选用）' : '已取消星标')
+    showToast('info', nextStar ? '已加入星标常用' : '已取消星标')
   } catch (error: any) {
     showToast('error', error.message)
     void loadBoardAssets()
@@ -6645,97 +6310,21 @@ async function onCanvasSaveGallery(payload: { dataUrl: string; name: string }) {
     await api('/api/gallery/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data_url: payload.dataUrl, name: payload.name, project_id: activeProjectId.value }),
+      body: JSON.stringify({ data_url: payload.dataUrl, name: payload.name, project_id: 'default' }),
     })
-    await Promise.all([loadBoardAssets(), loadProjects(), loadStorage()])
-    showToast('success', `已存入文件夹「${activeProjectName.value}」`)
+    await Promise.all([loadBoardAssets(), loadStorage()])
+    showToast('success', '已存入作品库')
   } catch (error: any) {
     showToast('error', error.message)
   }
 }
 
-async function dispatchBlobToKlCanvas(blob: Blob | null, metaList: Array<Record<string, any>>) {
-  let copiedClipboard = false
-  if (blob && blob.type === 'image/png' && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-    try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      copiedClipboard = true
-    } catch {}
-  }
-  const targetOrigin = 'https://space.klong.lat'
-  const url = `${targetOrigin}/space?from=klong-studio&project=${encodeURIComponent(activeProjectName.value)}`
-  const win = window.open(url, '_blank')
-  if (win) {
-    const msg = {
-      type: 'klong-studio:import-assets',
-      version: 1,
-      project_name: activeProjectName.value,
-      assets: metaList,
-    }
-    for (const delay of [900, 2000, 3500]) {
-      window.setTimeout(() => {
-        try { win.postMessage(msg, targetOrigin) } catch {}
-      }, delay)
-    }
-  }
-  showToast(
-    'success',
-    copiedClipboard
-      ? '已打开 KL 无限画布并将原图写入剪贴板（进画布可直接 Cmd/Ctrl+V 粘贴节点）'
-      : '已打开 space.klong.lat KL 无限画布并发送项目素材同步信号',
-  )
-}
-
-async function onCanvasSendToKlCanvas(payload: { blob: Blob; dataUrl: string; name: string }) {
-  await dispatchBlobToKlCanvas(payload.blob, [{ name: payload.name, mime_type: 'image/png', blob: payload.blob }])
-}
-
-async function sendAssetToKlCanvas(asset: Record<string, any>) {
-  let pngBlob: Blob | null = null
-  try {
-    if (asset?.url && asset.media_type !== 'video') {
-      const res = await fetch(String(asset.url))
-      const rawBlob = await res.blob()
-      if (rawBlob.type === 'image/png') {
-        pngBlob = rawBlob
-      } else {
-        const bmp = await createImageBitmap(rawBlob)
-        const c = document.createElement('canvas')
-        c.width = bmp.width
-        c.height = bmp.height
-        c.getContext('2d')?.drawImage(bmp, 0, 0)
-        pngBlob = await new Promise<Blob | null>((r) => c.toBlob((b) => r(b), 'image/png'))
-      }
-    }
-  } catch {}
-  await dispatchBlobToKlCanvas(pngBlob, [{
-    id: asset?.id,
-    name: asset?.name || '作品',
-    media_type: asset?.media_type || 'image',
-    remote_url: asset?.remote_url || '',
-    prompt: asset?.prompt || '',
-    blob: pngBlob,
-  }])
-}
-
-async function sendCurrentFolderToKlCanvas() {
-  const latestImg = (job.value?.result?.images?.[0]?.url ? job.value.result.images[0] : null) || boardImageAssets.value[0] || allImageAssets.value[0]
-  if (latestImg) {
-    await sendAssetToKlCanvas(latestImg)
-  } else {
-    await dispatchBlobToKlCanvas(null, [])
-  }
-}
-
 async function loadBoardAssets() {
   try {
-    const [folderPage, globalPage] = await Promise.all([
-      api(`/api/gallery?offset=0&limit=48&sort=created_desc&media_type=all&project_id=${encodeURIComponent(activeProjectId.value)}`),
-      api('/api/gallery?offset=0&limit=60&sort=created_desc&media_type=all&project_id=all'),
-    ])
-    boardAssets.value = folderPage.items || []
-    allMediaAssets.value = globalPage.items || []
-    void loadProjects()
+    const globalPage = await api('/api/gallery?offset=0&limit=72&sort=created_desc&media_type=all&project_id=all')
+    const items: GalleryItem[] = Array.isArray(globalPage?.items) ? globalPage.items : []
+    boardAssets.value = items
+    allMediaAssets.value = items
   } catch {}
 }
 
@@ -7779,7 +7368,7 @@ async function createJob() {
       body: JSON.stringify({
         ...form,
         media_type: 'image',
-        project_id: activeProjectId.value,
+        project_id: 'default',
         aspect_ratio: (isGeminiModel.value || !form.size) ? form.aspect_ratio : '',
         image_size: (isGeminiModel.value || !form.size) ? form.image_size : '',
         submitted_aspect_ratio: activeImageRatio.value,
@@ -8001,7 +7590,7 @@ async function upgradeKlingDraftToMaster() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         media_type: 'video',
-        project_id: activeProjectId.value,
+        project_id: 'default',
         ...(srcJob.connection_id ? { connection_id: srcJob.connection_id } : (videoForm.connection_id ? { connection_id: videoForm.connection_id } : {})),
         model: 'kling-4.5',
         draft_task_id: draftId,
@@ -8174,7 +7763,7 @@ async function createVideoJob() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           media_type: 'video',
-          project_id: activeProjectId.value,
+          project_id: 'default',
           ...(videoForm.connection_id ? { connection_id: videoForm.connection_id } : {}),
           model: videoForm.model,
           prompt: upscaleOnly ? '' : videoForm.prompt,
@@ -9270,7 +8859,7 @@ async function pollJob(jobId: string, pollErrors = 0) {
       return
     }
     pollingJobIds.delete(jobId)
-    void Promise.all([loadBoardAssets(), loadProjects(), loadStorage(), loadJobHistory(true)])
+    void Promise.all([loadBoardAssets(), loadStorage(), loadJobHistory(true)])
     if (activeView.value === 'gallery') void resetGallery()
   } catch {
     if (pollErrors < 3) {
@@ -9435,7 +9024,7 @@ function summaryFromJob(value: Job): JobSummary {
     concurrency: Number(value.concurrency) || 1,
     succeeded: Number(value.result?.succeeded ?? value.result?.images?.length ?? 0),
     failed: Number(value.result?.failed ?? value.result?.failures?.length ?? 0),
-    project_id: value.project_id || activeProjectId.value || 'default',
+    project_id: value.project_id || 'default',
     thumbnail_url: firstImg?.url || '',
     video_url: firstVid?.url || '',
     error: String(value.error || '').slice(0, 240),
@@ -9688,12 +9277,10 @@ async function requestGalleryPage(pageNumber: number, version: number) {
     offset: String((Math.max(1, pageNumber) - 1) * limit),
     limit: String(limit),
     sort: gallerySort.value,
-    media_type: galleryMediaType.value,
+    media_type: galleryMediaType.value === 'starred' ? 'all' : galleryMediaType.value,
   })
-  if (galleryProjectFilter.value === '__starred__') {
+  if (galleryMediaType.value === 'starred') {
     params.set('starred', '1')
-  } else if (galleryProjectFilter.value && galleryProjectFilter.value !== 'all') {
-    params.set('project_id', galleryProjectFilter.value)
   }
   if (galleryKeyword.value.trim()) params.set('keyword', galleryKeyword.value.trim())
   try {
@@ -9711,7 +9298,7 @@ async function resetGallery(pageNumber = 1) {
   await requestGalleryPage(pageNumber, ++galleryRequestVersion)
 }
 
-async function setGalleryMediaType(kind: 'all' | 'image' | 'video') {
+async function setGalleryMediaType(kind: 'all' | 'image' | 'video' | 'starred') {
   galleryMediaType.value = kind
   gallerySelectedIds.clear()
   await resetGallery(1)
@@ -10009,7 +9596,7 @@ onMounted(async () => {
     }
   }, 1000)
   await getRuntime()
-  await Promise.all([loadSettings(), loadStorage(), loadCatalog(), loadProjects()])
+  await Promise.all([loadSettings(), loadStorage(), loadCatalog()])
   void syncSavedConnectionsInBackground()
   await Promise.all([loadJobHistory(true), loadAgentSessions(), loadBoardAssets()])
   await loadLibrary()

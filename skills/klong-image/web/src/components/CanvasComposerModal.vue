@@ -10,15 +10,6 @@
           </div>
 
           <div style="display: flex; align-items: center; gap: 8px">
-            <button
-              type="button"
-              class="ka-btn sm"
-              title="将当前构图画面一键复制并送入 space.klong.lat 无限画布继续做多节点连线分镜"
-              @click="exportToKlCanvas"
-            >
-              <Icon icon="lucide:external-link" width="13" height="13" />
-              <span>送入 KL 画布</span>
-            </button>
             <button type="button" class="ka-icon-btn" @click="$emit('close')">
               <Icon icon="lucide:x" width="15" height="15" />
             </button>
@@ -26,10 +17,10 @@
         </header>
 
         <div class="ka-canvas-body">
-          <!-- Left Cross-Folder Asset Tray -->
+          <!-- Left Local Asset Tray -->
           <aside class="ka-canvas-tray">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px">
-              <strong style="font-size: 12px">跨夹素材箱</strong>
+              <strong style="font-size: 12px">作品素材箱</strong>
               <button type="button" class="ka-link" style="font-size: 11.5px" @click="localFileInput?.click()">
                 + 本地图片
               </button>
@@ -40,10 +31,10 @@
               <button
                 type="button"
                 class="ka-scope-pill"
-                :class="{ active: assetScope === 'current' }"
-                @click="assetScope = 'current'"
+                :class="{ active: assetScope === 'all' }"
+                @click="assetScope = 'all'"
               >
-                当前夹
+                全部作品
               </button>
               <button
                 type="button"
@@ -51,27 +42,9 @@
                 :class="{ active: assetScope === 'starred' }"
                 @click="assetScope = 'starred'"
               >
-                星标
-              </button>
-              <button
-                type="button"
-                class="ka-scope-pill"
-                :class="{ active: assetScope === 'all' }"
-                @click="assetScope = 'all'"
-              >
-                全部
+                星标常用
               </button>
             </div>
-
-            <select
-              v-if="assetScope === 'all' && folders.length > 1"
-              v-model="selectedFolderFilter"
-              class="ka-input"
-              style="height: 28px; font-size: 11.5px; padding: 0 8px"
-            >
-              <option value="all">全部项目文件夹</option>
-              <option v-for="f in folders" :key="f.id" :value="f.id">{{ f.name }}</option>
-            </select>
 
             <div v-if="filteredTrayAssets.length" class="ka-canvas-tray-grid">
               <button
@@ -254,14 +227,14 @@
               在画面上拖拽绘制动作或镜头移动方向箭头，辅助图生图与首帧运镜理解
             </template>
             <template v-else>
-              从左侧不同文件夹点选多张素材自由摆位拼贴，拖拽图层右下角控制点可直接缩放
+              从左侧作品素材箱点选多张图片自由摆位拼贴，拖拽图层右下角控制点可直接缩放
             </template>
           </span>
 
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <button type="button" class="ka-btn sm" :disabled="exporting || isEmptyCanvas" @click="saveToCurrentFolder">
-              <Icon icon="lucide:folder-plus" width="13.5" height="13.5" />
-              <span>存入当前文件夹</span>
+            <button type="button" class="ka-btn sm" :disabled="exporting || isEmptyCanvas" @click="saveToGallery">
+              <Icon icon="lucide:bookmark-plus" width="13.5" height="13.5" />
+              <span>存入作品库</span>
             </button>
             <button type="button" class="ka-btn sm" :disabled="exporting || isEmptyCanvas" @click="applyToVideoFirstFrame">
               <Icon icon="lucide:clapperboard" width="13.5" height="13.5" />
@@ -281,7 +254,6 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
 import { computed, nextTick, ref, watch } from 'vue'
-import type { ProjectFolderItem } from './ProjectFolderPopover.vue'
 
 interface CanvasLayer {
   id: string
@@ -303,8 +275,6 @@ type AnnotationItem =
 
 const props = defineProps<{
   open: boolean
-  activeProjectId: string
-  folders: ProjectFolderItem[]
   assets: Array<Record<string, any>>
   initialAssets?: Array<{ url: string; name?: string }>
   initialRatio?: string
@@ -315,7 +285,6 @@ const emit = defineEmits<{
   (e: 'apply-image', payload: { baseFile: File; maskFile: File | null; aspectRatio: string }): void
   (e: 'apply-video', payload: { baseFile: File; aspectRatio: string }): void
   (e: 'save-gallery', payload: { dataUrl: string; name: string }): void
-  (e: 'send-kl-canvas', payload: { blob: Blob; dataUrl: string; name: string }): void
 }>()
 
 const ratioPresets = [
@@ -352,8 +321,7 @@ const bgFill = ref('#14161a')
 const activeTool = ref<ToolKind>('move')
 const strokeColor = ref('#ef4444')
 const brushSize = ref(36)
-const assetScope = ref<'current' | 'starred' | 'all'>('current')
-const selectedFolderFilter = ref('all')
+const assetScope = ref<'starred' | 'all'>('all')
 const exporting = ref(false)
 
 const layers = ref<CanvasLayer[]>([])
@@ -380,13 +348,6 @@ const filteredTrayAssets = computed(() => {
   const imgs = (props.assets || []).filter((a) => (a.media_type || 'image') === 'image' && a.url)
   if (assetScope.value === 'starred') {
     return imgs.filter((a) => Boolean(a.starred))
-  }
-  if (assetScope.value === 'current') {
-    const cur = props.activeProjectId || 'default'
-    return imgs.filter((a) => (a.project_id || 'default') === cur)
-  }
-  if (selectedFolderFilter.value !== 'all') {
-    return imgs.filter((a) => (a.project_id || 'default') === selectedFolderFilter.value)
   }
   return imgs
 })
@@ -832,21 +793,11 @@ async function applyToVideoFirstFrame() {
   }
 }
 
-async function saveToCurrentFolder() {
+async function saveToGallery() {
   try {
     exporting.value = true
     const { baseDataUrl } = await buildExportFiles()
     emit('save-gallery', { dataUrl: baseDataUrl, name: `画布构图-${activeRatio.value.replace(':', 'x')}` })
-  } finally {
-    exporting.value = false
-  }
-}
-
-async function exportToKlCanvas() {
-  try {
-    exporting.value = true
-    const { baseBlob, baseDataUrl } = await buildExportFiles()
-    emit('send-kl-canvas', { blob: baseBlob, dataUrl: baseDataUrl, name: `画布构图-${Date.now()}.png` })
   } finally {
     exporting.value = false
   }
