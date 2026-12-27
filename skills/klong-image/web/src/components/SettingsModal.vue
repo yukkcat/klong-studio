@@ -53,7 +53,7 @@
               v-if="editingConnection?.readonly"
               style="padding: 10px 12px; border-radius: 10px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.22); font-size: 12px; line-height: 1.55; color: var(--st-text-2)"
             >
-              当前为官方内置免费福利通道，真实密钥已由服务端安全托管，无需手动配置即可开箱使用。如需解锁不限速全并发或更多模型，可点击上方「<strong>+ 新增密钥</strong>」添加个人专属 API Key（系统会自动优先调用您的自有密钥）。
+              当前为服务端预设托管连接，真实密钥由服务端环境变量安全托管。如需更高并发或连接自定义网关，可点击上方「<strong>+ 新增密钥</strong>」添加个人 API Key（系统会自动优先调用自定义密钥）。
             </div>
 
             <div class="ka-field">
@@ -111,17 +111,17 @@
               <span>启用 Media2API 协议头</span>
             </label>
 
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--st-text-3)">
-              <span v-if="hasSyncedAny">
-                已同步模型：图像 {{ syncedCounts.image }} / 视频 {{ syncedCounts.video }} / 对话 {{ syncedCounts.chat }}
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: 12px; color: var(--st-text-3)">
+              <span v-if="hasSyncedAny" style="white-space: nowrap">
+                已同步：图像 {{ syncedCounts.image }} / 视频 {{ syncedCounts.video }} / 对话 {{ syncedCounts.chat }}
               </span>
               <button
                 type="button"
                 class="ka-link"
-                style="margin-left: auto"
+                style="margin-left: auto; white-space: nowrap"
                 @click="$emit('update:section', 'storage')"
               >
-                请求超时：{{ Math.round(requestTimeout / 60) }} 分钟 (调整)
+                超时上限：{{ Math.round(requestTimeout / 60) }} 分钟 (调整)
               </button>
             </div>
 

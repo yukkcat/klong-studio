@@ -1088,7 +1088,7 @@ const inspectorSheetStyle = computed(() => {
 })
 
 function onInspectorTouchStart(ev: TouchEvent) {
-  if (typeof window === 'undefined' || window.innerWidth > 768 || !ev.touches.length) return
+  if (typeof window === 'undefined' || window.innerWidth > 820 || !ev.touches.length) return
   inspectorTouchStartY = ev.touches[0].clientY
   inspectorDragging.value = true
   inspectorDragY.value = 0

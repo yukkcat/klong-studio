@@ -471,7 +471,7 @@ function moveHighlight(delta: number) {
 }
 
 function checkMobileViewport() {
-  isMobileSheet.value = typeof window !== 'undefined' && window.innerWidth <= 768
+  isMobileSheet.value = typeof window !== 'undefined' && window.innerWidth <= 820
 }
 
 function updatePosition() {

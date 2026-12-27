@@ -69,13 +69,19 @@ const glider = reactive({ left: 0, top: 0, width: 0, height: 0, visible: false }
 let resizeObserver: ResizeObserver | null = null
 
 function setItemRef(key: string, el: HTMLButtonElement | null) {
-  if (el) itemMap.set(key, el)
-  else itemMap.delete(key)
+  const prev = itemMap.get(key)
+  if (prev && prev !== el) resizeObserver?.unobserve(prev)
+  if (el) {
+    itemMap.set(key, el)
+    resizeObserver?.observe(el)
+  } else {
+    itemMap.delete(key)
+  }
 }
 
 function measure() {
   const activeEl = itemMap.get(String(props.modelValue))
-  if (!activeEl || !trackEl.value) {
+  if (!activeEl || !trackEl.value || activeEl.offsetWidth <= 0) {
     glider.visible = false
     return
   }
@@ -119,10 +125,13 @@ onMounted(async () => {
   if (typeof ResizeObserver !== 'undefined' && trackEl.value) {
     resizeObserver = new ResizeObserver(() => measure())
     resizeObserver.observe(trackEl.value)
+    for (const btn of itemMap.values()) resizeObserver.observe(btn)
   }
+  window.addEventListener('resize', measure)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('resize', measure)
   resizeObserver?.disconnect()
 })
 </script>

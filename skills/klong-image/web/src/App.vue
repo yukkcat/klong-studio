@@ -1,130 +1,138 @@
 <template>
-  <div class="ka-app">
-    <!-- ==================== 1. TOP NAVIGATION BAR (kl-api Capsule Glider Style) ==================== -->
+  <div class="ka-app" :class="`is-view-${activeView}`">
+    <!-- ==================== 1. TOP NAVIGATION BAR (aigate 3-Column Symmetric Frosted Style) ==================== -->
     <header class="ka-navbar">
-      <div class="ka-brand">
-        <button
-          v-if="activeView === 'agent'"
-          type="button"
-          class="ka-mobile-menu-btn"
-          title="对话记录"
-          @click="toggleAgentSidebar"
-        >
-          <Icon icon="lucide:menu" width="18" height="18" />
-        </button>
+      <div class="ka-navbar-inner">
+        <div class="ka-brand">
+          <button
+            v-if="activeView === 'agent'"
+            type="button"
+            class="ka-mobile-menu-btn"
+            title="对话记录"
+            @click="toggleAgentSidebar"
+          >
+            <Icon icon="lucide:panel-left" width="17" height="17" />
+          </button>
 
-        <button type="button" class="ka-brand-home" @click="switchView('agent')">
-          <span class="ka-dino-badge">
-            <img src="/logo.png" alt="小恐龙" />
-          </span>
-          <span class="ka-brand-title">小恐龙工作台</span>
-          <span class="ka-mobile-nav-title">{{ mobileHeaderTitle }}</span>
-        </button>
-        <button
-          type="button"
-          class="ka-ver-pill"
-          :class="{ 'update-ready': updateAvailable }"
-          :title="updateAvailable ? `可更新至 ${updateStatus.latestVersion}` : '版本与检查更新'"
-          @click="openSettings('updates')"
-        >
-          <span>v{{ appVersion }}</span>
-          <span v-if="updateAvailable" class="ka-ver-badge">可更新</span>
-        </button>
-        <a
-          class="ka-github-link"
-          href="https://github.com/yukkcat/klong-studio"
-          target="_blank"
-          rel="noreferrer"
-          title="GitHub 开源仓库 (yukkcat/klong-studio)"
-          aria-label="GitHub 开源仓库"
-        >
-          <Icon icon="lucide:github" width="15" height="15" />
-        </a>
+          <button type="button" class="ka-brand-home" @click="switchView('agent')">
+            <span class="ka-dino-badge">
+              <img src="/logo.png" alt="小恐龙" />
+            </span>
+            <span class="ka-brand-title">小恐龙工作台</span>
+            <span class="ka-mobile-nav-title">{{ mobileHeaderTitle }}</span>
+          </button>
 
-        <ProjectFolderPopover
-          :folders="projectFolders"
-          :active-project-id="activeProjectId"
-          align="left"
-          @select="switchProjectFolder"
-          @create="createProjectFolder"
-          @rename="renameProjectFolder"
-          @delete="deleteProjectFolder"
-          @open-kl-canvas="sendCurrentFolderToKlCanvas"
-        />
-      </div>
+          <button
+            type="button"
+            class="ka-ver-pill ka-ver-btn mono"
+            :class="{ 'has-update': updateAvailable }"
+            :title="updateAvailable ? `发现新版本 ${updateStatus.latestVersion}，点击查看更新` : '版本信息与检查更新'"
+            @click="openSettings('updates')"
+          >
+            <span v-if="updateAvailable" class="ka-upd-dot"></span>
+            <span>{{ updateAvailable && updateStatus.latestVersion ? `v${appVersion} -> v${String(updateStatus.latestVersion).replace(/^v/i, '')}` : `v${appVersion}` }}</span>
+          </button>
 
-      <!-- Center Capsule Switcher (Screenshot 2 Stadium Track + Spring Glider, No "工作台", No Counts) -->
-      <nav class="ka-nav-center" aria-label="主工作区导航">
-        <SegmentedTabs
-          :model-value="activeView"
-          :options="headerNavOptions"
-          variant="capsule"
-          aria-label="主工作区导航"
-          @update:model-value="switchView($event)"
-        />
-      </nav>
+          <ProjectFolderPopover
+            :folders="projectFolders"
+            :active-project-id="activeProjectId"
+            align="left"
+            @select="switchProjectFolder"
+            @create="createProjectFolder"
+            @rename="renameProjectFolder"
+            @delete="deleteProjectFolder"
+            @open-kl-canvas="sendCurrentFolderToKlCanvas"
+          />
+        </div>
 
-      <!-- Right Utilities -->
-      <div class="ka-nav-right">
-        <button
-          v-if="activeView === 'agent' && inspectorEntries.length"
-          type="button"
-          class="ka-mobile-inspector-btn"
-          @click="agentInspectorOpen = !agentInspectorOpen"
-        >
-          <span class="ka-inspector-dot" :class="{ running: hasRunningInspectorJob }"></span>
-          <span>执行台</span>
-        </button>
+        <!-- Center Concentric Capsule Switcher -->
+        <nav class="ka-nav-center" aria-label="主工作区导航">
+          <SegmentedTabs
+            :model-value="activeView"
+            :options="headerNavOptions"
+            variant="capsule"
+            aria-label="主工作区导航"
+            @update:model-value="switchView($event)"
+          />
+        </nav>
 
-        <button
-          type="button"
-          class="ka-nav-link"
-          title="打开 space.klong.lat KL 无限画布并同步当前项目素材"
-          @click="sendCurrentFolderToKlCanvas"
-        >
-          <Icon icon="lucide:external-link" width="13" height="13" />
-          <span>KL 画布</span>
-        </button>
+        <!-- Right Ghost Icon Utilities + Status Keyring Pill -->
+        <div class="ka-nav-right">
+          <button
+            v-if="activeView === 'agent' && inspectorEntries.length"
+            type="button"
+            class="ka-mobile-inspector-btn"
+            @click="agentInspectorOpen = !agentInspectorOpen"
+          >
+            <span class="ka-inspector-dot" :class="{ running: hasRunningInspectorJob }"></span>
+            <span>执行台</span>
+          </button>
 
-        <button
-          type="button"
-          class="ka-nav-link"
-          :title="runtimeMode === 'local' ? '本地智能体连接与一键复制 AI 配置文案' : '了解本机 CLI 联动与一键挂载 Skill'"
-          @click="openAgentSetupModal(activeView === 'agent' && agentEngine !== 'api' ? agentEngine : 'all')"
-        >
-          <Icon icon="lucide:wand-sparkles" width="13.5" height="13.5" />
-          <span>{{ runtimeMode === 'local' ? 'AI 配置' : '本地联动' }}</span>
-        </button>
+          <button
+            type="button"
+            class="ka-ghost-icon hide-mobile"
+            title="打开 KL 无限画布 (space.klong.lat) 并同步当前项目素材"
+            aria-label="KL 画布"
+            @click="sendCurrentFolderToKlCanvas"
+          >
+            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><line x1="22" x2="2" y1="6" y2="6"/><line x1="22" x2="2" y1="18" y2="18"/><line x1="6" x2="6" y1="2" y2="22"/><line x1="18" x2="18" y1="2" y2="22"/></svg>
+          </button>
 
-        <a
-          class="ka-nav-link"
-          href="https://docs.klong.lat"
-          target="_blank"
-          rel="noreferrer"
-        >
-          文档
-        </a>
+          <button
+            type="button"
+            class="ka-ghost-icon hide-mobile"
+            :title="runtimeMode === 'local' ? '本地智能体连接与一键复制 AI 配置文案' : '本机 CLI 联动与一键挂载 Skill'"
+            aria-label="智能体与本地联动"
+            @click="openAgentSetupModal(activeView === 'agent' && agentEngine !== 'api' ? agentEngine : 'all')"
+          >
+            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
+          </button>
 
-        <button
-          type="button"
-          class="ka-ghost-icon"
-          :title="colorTheme === 'dark' ? '切换浅色主题' : '切换深色主题'"
-          @click="toggleColorTheme"
-        >
-          <Icon :icon="colorTheme === 'dark' ? 'lucide:sun' : 'lucide:moon'" width="17" height="17" />
-        </button>
+          <a
+            class="ka-ghost-icon hide-tablet"
+            href="https://docs.klong.lat"
+            target="_blank"
+            rel="noreferrer"
+            title="使用与接口文档 (docs.klong.lat)"
+            aria-label="文档"
+          >
+            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+          </a>
 
-        <button
-          type="button"
-          class="ka-keyring-pill"
-          :class="{ unconfigured: !hasAnyReadyKey }"
-          title="配置 API 密钥"
-          @click="openSettings('connections')"
-        >
-          <span class="ka-status-dot"></span>
-          <span class="ka-keyring-text-desktop">{{ !hasAnyReadyKey ? '配置密钥' : onlyPresetKeys ? `官方福利 (${readyGroupCount}组)` : (readyGroupCount > 1 ? `${readyGroupCount} 组密钥` : activeConnectionLabel) }}</span>
-          <span class="ka-keyring-text-mobile">{{ !hasAnyReadyKey ? '配密钥' : onlyPresetKeys ? '福利通道' : (readyGroupCount > 1 ? `${readyGroupCount} 组` : '已就绪') }}</span>
-        </button>
+          <a
+            class="ka-ghost-icon hide-tablet"
+            href="https://github.com/yukkcat/klong-studio"
+            target="_blank"
+            rel="noreferrer"
+            title="GitHub 开源仓库 (yukkcat/klong-studio)"
+            aria-label="GitHub 开源仓库"
+          >
+            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+          </a>
+
+          <button
+            type="button"
+            class="ka-ghost-icon"
+            :title="colorTheme === 'dark' ? '切换浅色主题' : '切换深色主题'"
+            aria-label="切换主题"
+            @click="toggleColorTheme"
+          >
+            <svg v-if="colorTheme === 'dark'" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+            <svg v-else width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </button>
+
+          <button
+            type="button"
+            class="ka-keyring-pill"
+            :class="{ unconfigured: !hasAnyReadyKey }"
+            title="管理 API 密钥与网络设置"
+            @click="openSettings('connections')"
+          >
+            <span class="ka-status-dot"></span>
+            <span class="ka-keyring-text-desktop">{{ !hasAnyReadyKey ? '配置密钥' : onlyPresetKeys ? `预设连接 (${readyGroupCount})` : (readyGroupCount > 1 ? `${readyGroupCount} 组密钥` : activeConnectionLabel) }}</span>
+            <span class="ka-keyring-text-mobile">{{ !hasAnyReadyKey ? '配密钥' : (readyGroupCount > 1 ? `${readyGroupCount} 组` : '已连接') }}</span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -1000,25 +1008,14 @@
           />
         </section>
 
-        <!-- ---------- PAGE 2: 图片 (Full 12 docs.klong.lat Aspect Ratios + Custom Dropdowns) ---------- -->
+        <!-- ---------- PAGE 2: 图片 (Compact aigate-Style Studio + Natural Responsive Flow) ---------- -->
         <section
           v-else-if="activeView === 'create'"
           key="create"
           class="ka-workbench"
-          :class="`mobile-pane-${mobileStudioPane}`"
         >
-          <div class="ka-mobile-studio-bar">
-            <SegmentedTabs
-              v-model="mobileStudioPane"
-              :options="imageMobilePaneOptions"
-              variant="capsule"
-              size="sm"
-              block
-              aria-label="生图视图切换"
-            />
-          </div>
-
           <aside class="ka-control-card" aria-label="生图控制栏">
+            <div class="ka-control-scroll">
             <div class="ka-field">
               <div class="ka-label">
                 <span>画面提示词</span>
@@ -1224,18 +1221,41 @@
             <div class="ka-field">
               <div class="ka-label">
                 <span>画面比例</span>
+                <div style="display: inline-flex; align-items: center; gap: 10px">
+                  <button
+                    type="button"
+                    class="ka-link"
+                    :class="{ 'is-active-link': activeImageRatio === 'auto' }"
+                    @click="applyQuickRatio('auto')"
+                  >
+                    {{ activeImageRatio === 'auto' ? '自适应 ✓' : '自适应' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="ka-link"
+                    :class="{ 'is-active-link': showExtendedImageRatios }"
+                    @click="moreImageRatiosOpen = !showExtendedImageRatios"
+                  >
+                    {{ showExtendedImageRatios ? '收起更多' : '更多比例' }}
+                  </button>
+                </div>
+              </div>
+              <div class="ka-ratio-grid cols-3 is-compact">
                 <button
+                  v-for="r in primaryImageRatios"
+                  :key="r"
                   type="button"
-                  class="ka-link"
-                  :style="{ color: activeImageRatio === 'auto' ? 'var(--st-text)' : undefined }"
-                  @click="applyQuickRatio('auto')"
+                  class="ka-ratio-tile"
+                  :class="{ active: activeImageRatio === r }"
+                  @click="applyQuickRatio(r)"
                 >
-                  {{ activeImageRatio === 'auto' ? '当前：自适应' : '设为自适应' }}
+                  <span class="ka-ratio-shape" :style="ratioShapeStyle(r)"></span>
+                  <span>{{ r }}</span>
                 </button>
               </div>
-              <div class="ka-ratio-grid cols-4">
+              <div v-if="showExtendedImageRatios" class="ka-ratio-grid cols-3 is-compact" style="margin-top: 2px">
                 <button
-                  v-for="r in officialImageRatios"
+                  v-for="r in extendedImageRatios"
                   :key="r"
                   type="button"
                   class="ka-ratio-tile"
@@ -1269,25 +1289,23 @@
               <input v-model="form.size" class="ka-input" placeholder="例如 1920x1080" />
             </div>
 
-            <div class="ka-field-row">
-              <div class="ka-field" style="flex: 1; min-width: 0">
-                <div class="ka-label"><span>生成张数</span></div>
-                <SegmentedTabs
-                  v-model="form.count"
-                  :options="imageCountTabOptions"
-                  variant="capsule"
-                  size="sm"
-                  block
-                  aria-label="生成张数"
-                />
-              </div>
+            <div class="ka-field">
+              <div class="ka-label"><span>生成张数</span></div>
+              <SegmentedTabs
+                v-model="form.count"
+                :options="imageCountTabOptions"
+                variant="capsule"
+                size="sm"
+                block
+                aria-label="生成张数"
+              />
             </div>
 
             <div v-if="form.count > 1" class="ka-field">
               <div class="ka-label">
                 <span>并发策略</span>
                 <small style="font-weight: 400; color: var(--st-text-3)">
-                  {{ isImageOnPreset ? '体验通道限 1 并发（自有密钥支持 16 并发）' : `实际并发 ${resolveConcurrencyChoice(form.model, form.count, concurrencyMode)}` }}
+                  {{ isImageOnPreset ? '预设连接限 1 并发' : `实际并发 ${resolveConcurrencyChoice(form.model, form.count, concurrencyMode)}` }}
                 </small>
               </div>
               <SegmentedTabs
@@ -1301,7 +1319,7 @@
               />
             </div>
 
-            <div class="ka-field-row">
+            <div class="ka-field-row is-compact-selects">
               <div class="ka-field" style="flex: 1; min-width: 0">
                 <div class="ka-label"><span>输出格式</span></div>
                 <CustomSelect
@@ -1309,7 +1327,7 @@
                   :options="outputFormatOptions"
                   variant="field"
                   :searchable="false"
-                  :min-menu-width="150"
+                  :min-menu-width="148"
                 />
               </div>
 
@@ -1320,12 +1338,23 @@
                   :options="qualitySelectOptions"
                   variant="field"
                   :searchable="false"
-                  :min-menu-width="150"
+                  :min-menu-width="148"
+                />
+              </div>
+
+              <div class="ka-field" style="flex: 1; min-width: 0">
+                <div class="ka-label"><span>响应交付</span></div>
+                <CustomSelect
+                  v-model="form.delivery"
+                  :options="deliverySelectOptions"
+                  variant="field"
+                  :searchable="false"
+                  :min-menu-width="140"
                 />
               </div>
             </div>
 
-            <div v-if="form.output_format === 'gif'" class="ka-field" style="padding: 11px 12px; border-radius: 13px; background: var(--st-inset); border: 1px solid var(--st-border); gap: 9px">
+            <div v-if="form.output_format === 'gif'" class="ka-field" style="padding: 10px 12px; border-radius: 12px; background: var(--st-inset); border: 1px solid var(--st-border); gap: 8px">
               <div class="ka-label">
                 <span>GIF 动图参数</span>
                 <button
@@ -1348,41 +1377,31 @@
                 </div>
               </div>
             </div>
-
-            <div class="ka-field">
-              <div class="ka-label"><span>响应交付方式</span></div>
-              <SegmentedTabs
-                v-model="form.delivery"
-                :options="geminiDeliveryOptions"
-                variant="capsule"
-                size="sm"
-                block
-                aria-label="交付模式"
-              />
             </div>
 
-            <button
-              type="button"
-              class="ka-btn primary ka-submit-cta"
-              :disabled="isImageSubmitLocked || (!form.prompt.trim() && !inputImages.length)"
-              :title="imageCostEstimate.tooltip || undefined"
-              @click="createJob"
-            >
-              <Icon v-if="isImageSubmitLocked" icon="lucide:loader-circle" class="spin" width="15" height="15" />
-              <span>
-                {{
-                  submitting
-                    ? '正在提交任务…'
-                    : isImageSubmitLocked
-                      ? '体验通道运行中（限1并发，换自有密钥可并行）'
-                      : (imageCostEstimate.ctaSuffix ? `立即生成（${imageCostEstimate.ctaSuffix}）` : '立即生成')
-                }}
-              </span>
-            </button>
+            <div class="ka-control-foot">
+              <button
+                type="button"
+                class="ka-btn primary ka-submit-cta"
+                :disabled="isImageSubmitLocked || (!form.prompt.trim() && !inputImages.length)"
+                @click="createJob"
+              >
+                <Icon v-if="isImageSubmitLocked" icon="lucide:loader-circle" class="spin" width="15" height="15" />
+                <span>
+                  {{
+                    submitting
+                      ? '正在提交任务…'
+                      : isImageSubmitLocked
+                        ? '预设连接运行中（限 1 并发）'
+                        : '立即生成'
+                  }}
+                </span>
+              </button>
+            </div>
           </aside>
 
           <!-- Right Stage Card -->
-          <div class="ka-stage-card">
+          <div ref="imageStageCardEl" class="ka-stage-card">
             <header class="ka-stage-head">
               <div style="display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap">
                 <template v-if="job">
@@ -1463,7 +1482,7 @@
                 </button>
               </div>
               <small v-if="!isImageOnPreset" class="ka-parallel-hint">左侧可随时切换其他模型继续并行生成</small>
-              <small v-else class="ka-parallel-hint">体验通道限 1 并发，切换自有密钥可多模型并行</small>
+              <small v-else class="ka-parallel-hint">预设连接限 1 并发，添加个人密钥可多模型并行</small>
             </div>
 
             <div class="ka-stage-body">
@@ -1791,25 +1810,14 @@
           </div>
         </section>
 
-        <!-- ---------- PAGE 3: 视频 (Full Model Specs from docs.klong.lat) ---------- -->
+        <!-- ---------- PAGE 3: 视频 (Compact aigate-Style Video Studio + Natural Responsive Flow) ---------- -->
         <section
           v-else-if="activeView === 'video'"
           key="video"
           class="ka-workbench"
-          :class="`mobile-pane-${mobileStudioPane}`"
         >
-          <div class="ka-mobile-studio-bar">
-            <SegmentedTabs
-              v-model="mobileStudioPane"
-              :options="videoMobilePaneOptions"
-              variant="capsule"
-              size="sm"
-              block
-              aria-label="视频视图切换"
-            />
-          </div>
-
           <aside class="ka-control-card" aria-label="视频控制栏">
+            <div class="ka-control-scroll">
             <div v-if="!isVideoUpscaleMode" class="ka-field">
               <div class="ka-label" style="flex-wrap: wrap; gap: 6px">
                 <span>运镜与动作描述</span>
@@ -1964,7 +1972,7 @@
                   </div>
                 </div>
                 <small style="font-size: 11.5px; color: var(--st-text-3); line-height: 1.5">
-                  将输入视频宽高精确放大 <strong>2×</strong>（如 720P 升至 1440P、1080P 升至 4K），完整保留原视频音轨；支持最大 200MB 本地直传，按实测时长 $0.05/秒结算。
+                  将输入视频宽高精确放大 <strong>2×</strong>（如 720P 升至 1440P、1080P 升至 4K），完整保留原视频音轨；支持最大 200MB 本地直传。
                 </small>
               </div>
             </template>
@@ -2058,7 +2066,7 @@
                 <small style="font-size: 11.5px; color: var(--st-text-3); line-height: 1.45">
                   {{
                     videoForm.model.toLowerCase() === 'muse-video'
-                      ? 'Muse 2.0 续拍延长：传入 1 段源视频，按下方时长在结尾无缝续写（720p 原生音画，$0.05/秒）。'
+                      ? 'Muse 2.0 续拍延长：传入 1 段源视频，按下方时长在结尾无缝续写（720p 原生音画）。'
                       : (videoForm.task_mode === 'extend'
                           ? 'Seedance 2.5 续拍延长：仅传 1 段源视频从结尾续拍，最高 720p（如需 1080P/4K 或混搭图/音请切至 seedance2.6）。'
                           : 'Seedance 2.5 视频编辑：仅传 1 段源视频改写画面，最高 720p（如需 1080P/4K 或混搭图/音请切至 seedance2.6）。')
@@ -2069,16 +2077,16 @@
 
             <!-- Multimodal references in standard generate mode -->
             <template v-else>
-              <div class="ka-field-row" style="align-items: flex-start; gap: 12px">
+              <div class="ka-field-row" style="align-items: flex-start; gap: 10px">
                 <div class="ka-field" style="flex: 1; min-width: 0">
-                  <div class="ka-label">
-                    <span>{{ totalVideoRefImages > 0 ? `参考图 (${totalVideoRefImages}/${maxVideoRefImages})` : '首帧 / 多参考图' }}</span>
-                    <div style="display: inline-flex; align-items: center; gap: 8px">
+                  <div class="ka-label" style="gap: 6px">
+                    <span style="white-space: nowrap">{{ totalVideoRefImages > 0 ? `参考图 (${totalVideoRefImages}/${maxVideoRefImages})` : '首帧 / 参考图' }}</span>
+                    <div style="display: inline-flex; align-items: center; gap: 8px; white-space: nowrap">
                       <button type="button" class="ka-link" title="用微画布跨夹拼贴首帧或绘制镜头运动方向箭头" @click="openCanvasComposerFromVideo">
-                        画布首帧
+                        画布
                       </button>
                       <button v-if="allImageAssets.length" type="button" class="ka-link" @click="videoAssetPickerOpen = !videoAssetPickerOpen">
-                        作品选图
+                        选图
                       </button>
                       <button type="button" class="ka-link" @click="videoImageUrlOpen = !videoImageUrlOpen">
                         链接
@@ -2152,9 +2160,9 @@
                   </div>
                 </div>
 
-                <div v-if="currentVideoSpec.supports_last_frame && !totalVideoRefVideos && !totalVideoRefAudios" class="ka-field" style="flex: 0 0 92px; min-width: 0">
+                <div v-if="currentVideoSpec.supports_last_frame && !totalVideoRefVideos && !totalVideoRefAudios" class="ka-field" style="flex: 0 0 60px; min-width: 0">
                   <div class="ka-label">
-                    <span>尾帧控制</span>
+                    <span style="white-space: nowrap">尾帧</span>
                   </div>
                   <input ref="videoLastFrameInput" type="file" accept="image/png,image/jpeg,image/webp" style="display: none" @change="onVideoLastFramePick" />
                   <div class="ka-ref-grid">
@@ -2515,7 +2523,7 @@
                     首尾帧自动贴合首帧比例 (Auto)
                   </small>
                 </div>
-                <div class="ka-ratio-grid" :class="currentVideoSpec.ratios.length > 4 ? 'cols-3' : 'cols-4'">
+                <div class="ka-ratio-grid is-compact" :class="currentVideoSpec.ratios.length > 4 ? 'cols-3' : 'cols-4'">
                   <button
                     v-for="r in currentVideoSpec.ratios"
                     :key="r"
@@ -2577,32 +2585,34 @@
                 />
               </div>
             </template>
+            </div>
 
-            <button
-              type="button"
-              class="ka-btn primary ka-submit-cta"
-              :disabled="isVideoSubmitLocked || !canSubmitVideo"
-              :title="videoCostEstimate.tooltip || undefined"
-              @click="createVideoJob"
-            >
-              <Icon v-if="isVideoSubmitLocked" icon="lucide:loader-circle" class="spin" width="15" height="15" />
-              <span>
-                {{
-                  videoSubmitting
-                    ? '正在提交视频任务…'
-                    : isVideoSubmitLocked
-                      ? '体验通道运行中（限1并发，换自有密钥可并行）'
-                      : (isVideoUpscaleMode && totalVideoRefVideos !== 1
-                          ? '请先选入 1 段待超分视频'
-                          : (isVideoEditOrExtend && totalVideoRefVideos < 1
-                              ? '请先选入至少 1 段源视频'
-                              : videoSubmitButtonText))
-                }}
-              </span>
-            </button>
+            <div class="ka-control-foot">
+              <button
+                type="button"
+                class="ka-btn primary ka-submit-cta"
+                :disabled="isVideoSubmitLocked || !canSubmitVideo"
+                @click="createVideoJob"
+              >
+                <Icon v-if="isVideoSubmitLocked" icon="lucide:loader-circle" class="spin" width="15" height="15" />
+                <span>
+                  {{
+                    videoSubmitting
+                      ? '正在提交视频任务…'
+                      : isVideoSubmitLocked
+                        ? '预设连接运行中（限 1 并发）'
+                        : (isVideoUpscaleMode && totalVideoRefVideos !== 1
+                            ? '请先选入 1 段待超分视频'
+                            : (isVideoEditOrExtend && totalVideoRefVideos < 1
+                                ? '请先选入至少 1 段源视频'
+                                : videoSubmitButtonText))
+                  }}
+                </span>
+              </button>
+            </div>
           </aside>
 
-          <div class="ka-stage-card">
+          <div ref="videoStageCardEl" class="ka-stage-card">
             <header class="ka-stage-head">
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                 <strong style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
@@ -2650,7 +2660,7 @@
                   v-if="activeStageVideoAsset && videoJob?.model !== '视频超分'"
                   type="button"
                   class="ka-btn sm"
-                  title="将当前成片宽高放大 2 倍增强清晰度 ($0.05/秒)"
+                  title="将当前成片宽高放大 2 倍增强清晰度"
                   @click="sendVideoAssetToUpscale(activeStageVideoAsset)"
                 >
                   2× 超分
@@ -2695,7 +2705,7 @@
                 </button>
               </div>
               <small v-if="!isVideoOnPreset" class="ka-parallel-hint">左侧可随时切换其他视频模型并行提交</small>
-              <small v-else class="ka-parallel-hint">体验通道限 1 并发，切换自有密钥可多任务并行</small>
+              <small v-else class="ka-parallel-hint">预设连接限 1 并发，添加个人密钥可多任务并行</small>
             </div>
 
             <div class="ka-stage-body" :style="{ display: 'flex', flexDirection: 'column', gap: '18px', justifyContent: boardVideoAssets.length ? 'flex-start' : 'center' }">
@@ -2793,7 +2803,7 @@
                         <span>参考</span>
                       </button>
                       <span class="ka-dock-sep" aria-hidden="true"></span>
-                      <button type="button" class="ka-dock-btn" title="送入 2 倍视频超分放大清晰度 ($0.05/秒)" @click="sendVideoAssetToUpscale(vid)">
+                      <button type="button" class="ka-dock-btn" title="送入 2 倍视频超分放大清晰度" @click="sendVideoAssetToUpscale(vid)">
                         <Icon icon="lucide:maximize-2" width="12.5" height="12.5" />
                         <span>2×超分</span>
                       </button>
@@ -2824,8 +2834,8 @@
               <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
                 <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap">
                   <Icon icon="lucide:lock" width="14" height="14" style="color: var(--st-ok)" />
-                  <strong style="font-size: 13px">云端加密提示词库 Skill 引擎 (klong-prompt-pro)</strong>
-                  <span class="ka-pill">服务端加密托管 / 对话密钥计费</span>
+                  <strong style="font-size: 13px">云端提示词库 AI 定制引擎 (klong-prompt-pro)</strong>
+                  <span class="ka-pill">对话模型检索改写</span>
                 </div>
                 <div class="ka-picker-scope-bar">
                   <button type="button" class="ka-scope-pill" :class="{ active: promptSkillMedia === 'image' }" @click="promptSkillMedia = 'image'">生图提示词</button>
@@ -3048,19 +3058,19 @@
       </Transition>
     </main>
 
-    <!-- Native Mobile Fixed Bottom Tab Bar (<= 768px) -->
-    <nav class="ka-mobile-tabbar" aria-label="移动端主导航">
-      <button
-        v-for="item in mobileNavItems"
-        :key="item.value"
-        type="button"
-        class="ka-mobile-tab"
-        :class="{ active: activeView === item.value }"
-        @click="switchView(item.value)"
-      >
-        <Icon :icon="item.icon" width="19" height="19" />
-        <span>{{ item.shortLabel }}</span>
-      </button>
+    <!-- Native Frosted Capsule Glider Bottom Bar (aigate .ios-tabbar, <= 820px) -->
+    <nav class="ios-tabbar" aria-label="移动端主导航">
+      <div class="ios-tabbar-inner">
+        <SegmentedTabs
+          :model-value="activeView"
+          :options="mobileTabOptions"
+          variant="capsule"
+          size="sm"
+          block
+          aria-label="移动端主导航"
+          @update:model-value="switchView($event)"
+        />
+      </div>
     </nav>
 
     <!-- ==================== MODALS ==================== -->
@@ -3185,7 +3195,7 @@
             <div v-else-if="imageViewerSource === 'prompt'" class="ka-field">
               <div class="ka-label">
                 <span>云端加密提示词</span>
-                <span class="ka-pill">按密钥对话计费</span>
+                <span class="ka-pill">通过当前密钥解锁</span>
               </div>
               <div style="padding: 11px 12px; border-radius: 10px; background: var(--st-inset); border: 1px solid var(--st-border); font-size: 12px; color: var(--st-text-2); line-height: 1.55">
                 {{ (selectedImage as any).prompt_teaser || '该灵感卡片的完整提示词加密托管于服务端，点击下方按钮即可通过当前 API 密钥解锁或按你的想法定制同款提示词。' }}
@@ -3597,12 +3607,6 @@ import {
   type StudioRuntime,
 } from './studioRuntime'
 import { extractActiveThinkingHeadline, renderMarkdownHtml, renderPromptPreviewHtml, renderThinkingHtml } from './markdown'
-import {
-  estimateImageJobCost,
-  estimateVideoJobCost,
-  type CostEstimateResult,
-  type SitePricingCatalog,
-} from './pricingEstimator'
 import { compareVersions, fetchLatestStudioVersion } from './updateChecker'
 
 type ToastTone = 'success' | 'info' | 'warning' | 'error'
@@ -3728,6 +3732,8 @@ document.documentElement.dataset.theme = colorTheme.value
 
 const activeView = ref<WorkspaceView>('agent')
 const stageScrollEl = ref<HTMLElement | null>(null)
+const imageStageCardEl = ref<HTMLElement | null>(null)
+const videoStageCardEl = ref<HTMLElement | null>(null)
 const agentScrollEl = ref<HTMLElement | null>(null)
 const agentInputEl = ref<HTMLTextAreaElement | null>(null)
 const agentFileInput = ref<HTMLInputElement | null>(null)
@@ -3757,12 +3763,13 @@ const videoVideoUrlOpen = ref(false)
 const videoAudioUrlOpen = ref(false)
 
 const initialSidebarOpen = (() => {
+  if (typeof window !== 'undefined' && window.innerWidth <= 820) return false
   try {
     const saved = window.localStorage.getItem(sidebarStorageKey)
     if (saved === '0') return false
     if (saved === '1') return true
   } catch {}
-  return typeof window !== 'undefined' ? window.innerWidth > 900 : true
+  return true
 })()
 const agentSidebarOpen = ref<boolean>(initialSidebarOpen)
 const initialApprovalMode = (() => {
@@ -3788,12 +3795,12 @@ const headerNavOptions: TabOption<WorkspaceView>[] = [
   { value: 'gallery', label: '作品归档', icon: 'lucide:layers' },
 ]
 
-const mobileNavItems: Array<{ value: WorkspaceView; shortLabel: string; icon: string }> = [
-  { value: 'agent', shortLabel: 'Agent', icon: 'lucide:sparkles' },
-  { value: 'create', shortLabel: '图片', icon: 'lucide:image' },
-  { value: 'video', shortLabel: '视频', icon: 'lucide:clapperboard' },
-  { value: 'prompts', shortLabel: '提示词', icon: 'lucide:book-open' },
-  { value: 'gallery', shortLabel: '归档', icon: 'lucide:layers' },
+const mobileTabOptions: TabOption<WorkspaceView>[] = [
+  { value: 'agent', label: 'Agent', icon: 'lucide:sparkles' },
+  { value: 'create', label: '图片', icon: 'lucide:image' },
+  { value: 'video', label: '视频', icon: 'lucide:clapperboard' },
+  { value: 'prompts', label: '提示词', icon: 'lucide:book-open' },
+  { value: 'gallery', label: '归档', icon: 'lucide:layers' },
 ]
 
 const mobileHeaderTitle = computed(() => {
@@ -3806,53 +3813,32 @@ const mobileHeaderTitle = computed(() => {
   return '作品归档'
 })
 
-const imageMobilePaneOptions = computed<TabOption<'controls' | 'stage'>[]>(() => [
-  { value: 'controls', label: '创作配置', icon: 'lucide:sliders-horizontal' },
-  {
-    value: 'stage',
-    label: job.value
-      ? `生成结果 (${job.value.result?.images?.length || job.value.count || 1})`
-      : `画作舞台${boardImageAssets.value.length ? ` (${boardImageAssets.value.length})` : ''}`,
-    icon: 'lucide:image',
-    dot: submitting.value,
-  },
-])
+const primaryImageRatios: Exclude<ImageRatio, 'auto'>[] = ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9']
+const extendedImageRatios: Exclude<ImageRatio, 'auto'>[] = ['3:2', '2:3', '5:4', '4:5', '3:1', '1:3']
+const moreImageRatiosOpen = ref<boolean>(false)
 
-const videoMobilePaneOptions = computed<TabOption<'controls' | 'stage'>[]>(() => [
-  { value: 'controls', label: '运镜配置', icon: 'lucide:sliders-horizontal' },
-  {
-    value: 'stage',
-    label: videoJob.value
-      ? '当前成片'
-      : `放映舞台${boardVideoAssets.value.length ? ` (${boardVideoAssets.value.length})` : ''}`,
-    icon: 'lucide:clapperboard',
-    dot: videoSubmitting.value,
-  },
-])
-
-const officialImageRatios = IMAGE_RATIOS.slice(1) as Exclude<ImageRatio, 'auto'>[]
 const imageResolutionTabOptions: TabOption<ImageResolution>[] = IMAGE_RESOLUTIONS.map((res) => ({
   value: res,
   label: res === 'auto' ? '自动' : res,
 }))
 const outputFormatOptions = computed<SelectOption[]>(() => {
   const base: SelectOption[] = [
-    { value: 'auto', label: '自动格式' },
-    { value: 'png', label: 'PNG 无损' },
+    { value: 'auto', label: '自动' },
+    { value: 'png', label: 'PNG' },
     { value: 'jpeg', label: 'JPEG' },
     { value: 'webp', label: 'WebP' },
   ]
   if (isGptImage26Model(form.model)) {
     base.push({ value: 'gif', label: 'GIF 动图', badge: '2.6' })
     if (!inputImages.value.length) {
-      base.push({ value: 'svg', label: 'SVG 矢量图', badge: '2.6' })
+      base.push({ value: 'svg', label: 'SVG 矢量', badge: '2.6' })
     }
   }
   return base
 })
-const geminiDeliveryOptions: TabOption<string>[] = [
+const deliverySelectOptions: SelectOption[] = [
   { value: 'auto', label: '自动' },
-  { value: 'url', label: 'URL' },
+  { value: 'url', label: 'URL 直链' },
   { value: 'b64', label: 'Base64' },
 ]
 const gallerySortOptions: SelectOption[] = [
@@ -3878,7 +3864,6 @@ const sourceDisplay: Record<string, string> = {
 
 const library = reactive<any>({ sources: [], syncing: true, prompt_count: 0, synced_at: '' })
 const catalogModels = ref<CatalogModelEntry[]>([])
-const pricingCatalogsBySite = reactive<Record<string, SitePricingCatalog>>({})
 const boardAssets = ref<GalleryItem[]>([])
 
 // Agent
@@ -4366,15 +4351,7 @@ const videoPromptRefTags = computed<string[]>(() => {
   return tags
 })
 
-function normalizePricingSiteUrl(rawUrl?: string): string {
-  const s = String(rawUrl || '').trim()
-  if (!s || s.startsWith('/api/preset-proxy') || s.includes('服务端安全托管')) {
-    return 'https://api.klong.lat'
-  }
-  return s.replace(/\/+$/, '').replace(/\/v1$/i, '')
-}
-
-function resolveConnectionForPricing(explicitConnId: string, targetModel: string): ConnectionProfile | null {
+function resolveModelConnection(explicitConnId: string, targetModel: string): ConnectionProfile | null {
   const ready = connections.value.filter((c) => c.key_configured)
   if (!ready.length) return null
   const lower = String(targetModel || '').trim().toLowerCase()
@@ -4398,66 +4375,11 @@ function resolveConnectionForPricing(explicitConnId: string, targetModel: string
   return active || ready[0] || null
 }
 
-function catalogForConnection(conn: ConnectionProfile | null): SitePricingCatalog | null {
-  const site = normalizePricingSiteUrl(conn?.base_url)
-  return pricingCatalogsBySite[site] || pricingCatalogsBySite['https://api.klong.lat'] || Object.values(pricingCatalogsBySite)[0] || null
-}
-
-const imageCostEstimate = computed<CostEstimateResult>(() => {
-  if (!hasAnyReadyKey.value || !form.model) {
-    return { kind: 'unknown', ctaSuffix: '', tooltip: '' }
-  }
-  const conn = resolveConnectionForPricing(form.connection_id, form.model)
-  const cat = catalogForConnection(conn)
-  return estimateImageJobCost({
-    model: form.model,
-    count: Math.max(1, Number(form.count) || 1),
-    resolutionTier: activeImageResolution.value,
-    inputImageCount: inputImages.value.length,
-    quality: form.quality,
-    connection: conn,
-    catalog: cat,
-  })
-})
-
-const knownVideoRefDurationSeconds = computed<number>(() => {
-  const activeClips = (isSeedanceEditOrExtend.value || isVideoUpscaleMode.value) ? videoClipQueue.value.slice(0, 1) : videoClipQueue.value
-  return activeClips.reduce((sum, clip) => sum + (Number(clip.durationSeconds) > 0 ? Number(clip.durationSeconds) : 0), 0)
-})
-
-const hasUnknownVideoRefDuration = computed<boolean>(() => {
-  const activeClips = (isSeedanceEditOrExtend.value || isVideoUpscaleMode.value) ? videoClipQueue.value.slice(0, 1) : videoClipQueue.value
-  return activeClips.some((clip) => !(Number(clip.durationSeconds) > 0))
-})
-
-const videoCostEstimate = computed<CostEstimateResult>(() => {
-  if (!hasAnyReadyKey.value || !videoForm.model) {
-    return { kind: 'unknown', ctaSuffix: '', tooltip: '' }
-  }
-  const conn = resolveConnectionForPricing(videoForm.connection_id, videoForm.model)
-  const cat = catalogForConnection(conn)
-  return estimateVideoJobCost({
-    model: videoForm.model,
-    resolution: videoForm.resolution,
-    seconds: Number(videoForm.seconds) || 5,
-    inputImageCount: isSeedanceEditOrExtend.value ? 0 : totalVideoRefImages.value,
-    hasRefVideo: totalVideoRefVideos.value > 0 || isVideoEditOrExtend.value,
-    refVideoSeconds: knownVideoRefDurationSeconds.value,
-    hasUnknownRefVideoDuration: hasUnknownVideoRefDuration.value,
-    connection: conn,
-    catalog: cat,
-  })
-})
-
 const videoSubmitButtonText = computed<string>(() => {
-  const base = isVideoUpscaleMode.value
-    ? '开始 2× 视频超分'
-    : (videoForm.task_mode === 'extend'
-        ? '提交续拍延长'
-        : (videoForm.task_mode === 'edit' ? '提交视频编辑' : '生成视频'))
-  return videoCostEstimate.value.ctaSuffix
-    ? `${base}（${videoCostEstimate.value.ctaSuffix}）`
-    : base
+  if (isVideoUpscaleMode.value) return '开始 2× 视频超分'
+  if (videoForm.task_mode === 'extend') return '提交续拍延长'
+  if (videoForm.task_mode === 'edit') return '提交视频编辑'
+  return '生成视频'
 })
 
 const activeKlingDraftTaskId = computed<string>(() => {
@@ -4495,12 +4417,12 @@ const isGrokSingleFirstFrame = computed(() => (
 ))
 
 const isImageOnPreset = computed<boolean>(() => {
-  const conn = resolveConnectionForPricing(form.connection_id, form.model)
+  const conn = resolveModelConnection(form.connection_id, form.model)
   return Boolean(conn?.is_preset || String(form.connection_id || '').startsWith('preset-'))
 })
 
 const isVideoOnPreset = computed<boolean>(() => {
-  const conn = resolveConnectionForPricing(videoForm.connection_id, videoForm.model)
+  const conn = resolveModelConnection(videoForm.connection_id, videoForm.model)
   return Boolean(conn?.is_preset || String(videoForm.connection_id || '').startsWith('preset-'))
 })
 
@@ -4513,7 +4435,7 @@ const imageCountTabOptions = computed<TabOption<number>[]>(() => (
 
 const concurrencyModeOptions = computed<TabOption<string>[]>(() => (
   isImageOnPreset.value
-    ? [{ value: '1', label: '1 串行 (体验通道限制)' }]
+    ? [{ value: '1', label: '1 串行 (预设限制)' }]
     : [
         { value: 'auto', label: '自动并发' },
         { value: '1', label: '1 串行' },
@@ -4637,7 +4559,7 @@ const videoSecondsTabOptions = computed<TabOption<number>[]>(() => (
 
 const supportedQualities = computed(() => modelQualityOptions(form.model))
 const qualitySelectOptions = computed<SelectOption[]>(() => (
-  supportedQualities.value.map((q) => ({ value: q, label: q === 'auto' ? '自动质量' : q.toUpperCase() }))
+  supportedQualities.value.map((q) => ({ value: q, label: q === 'auto' ? '自动' : q.toUpperCase() }))
 ))
 
 const promptCategoryOptions = computed<SelectOption[]>(() => [
@@ -5285,6 +5207,9 @@ const activeImageRatio = computed(() => {
   if (form.aspect_ratio && IMAGE_RATIOS.includes(form.aspect_ratio)) return form.aspect_ratio
   return imageSizePreset(form.size || 'auto').ratio
 })
+const showExtendedImageRatios = computed(() => (
+  moreImageRatiosOpen.value || extendedImageRatios.includes(activeImageRatio.value as Exclude<ImageRatio, 'auto'>)
+))
 const activeImageResolution = computed(() => {
   if (form.image_size && IMAGE_RESOLUTIONS.includes(form.image_size)) return form.image_size
   return imageSizePreset(form.size || 'auto').resolution
@@ -6499,45 +6424,13 @@ async function loadStorage() {
   } catch {}
 }
 
-async function loadCatalogForSite(rawBaseUrl?: string, updateDefault = false) {
-  const siteUrl = normalizePricingSiteUrl(rawBaseUrl)
-  try {
-    const query = rawBaseUrl ? `?base_url=${encodeURIComponent(siteUrl)}` : ''
-    const cat = await api(`/api/catalog${query}`)
-    const list: CatalogModelEntry[] = Array.isArray(cat.models) ? cat.models : []
-    if (updateDefault || !catalogModels.value.length) {
-      catalogModels.value = list
-      updateDynamicModelCatalog(list)
-    }
-    const modelMap = new Map<string, CatalogModelEntry>()
-    for (const entry of list) {
-      if (entry?.id) modelMap.set(entry.id.toLowerCase(), entry)
-    }
-    const resolvedSite = normalizePricingSiteUrl(cat.base_url || siteUrl)
-    pricingCatalogsBySite[resolvedSite] = {
-      base_url: resolvedSite,
-      groups: cat.groups || {},
-      group_ratios: cat.group_ratios || {},
-      models: modelMap,
-    }
-  } catch {}
-}
-
 async function loadCatalog() {
-  await loadCatalogForSite(undefined, true)
-  ensureConnectionPricingCatalogs()
-}
-
-function ensureConnectionPricingCatalogs() {
-  const seenSites = new Set<string>()
-  for (const conn of connections.value) {
-    if (!conn.key_configured) continue
-    const site = normalizePricingSiteUrl(conn.base_url)
-    if (site && !seenSites.has(site) && !(site in pricingCatalogsBySite)) {
-      seenSites.add(site)
-      void loadCatalogForSite(site, false)
-    }
-  }
+  try {
+    const cat = await api('/api/catalog')
+    const list: CatalogModelEntry[] = Array.isArray(cat.models) ? cat.models : []
+    catalogModels.value = list
+    updateDynamicModelCatalog(list)
+  } catch {}
 }
 
 async function loadProjects() {
@@ -6860,7 +6753,6 @@ function applySettings(data: any) {
     form.connection_id = data.active_connection_id
   }
   syncSelectedModels()
-  ensureConnectionPricingCatalogs()
 }
 
 async function testConnection() {
@@ -7884,6 +7776,9 @@ async function createJob() {
     startedAt.value = Date.parse(created.started_at || created.created_at || '') || Date.now()
     elapsed.value = 0
     mobileStudioPane.value = 'stage'
+    if (typeof window !== 'undefined' && window.innerWidth <= 820) {
+      nextTick(() => imageStageCardEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    }
     upsertJobHistory(created)
     startPollingJob(created.id)
   } catch (error: any) {
@@ -8006,7 +7901,7 @@ async function sendVideoAssetToWorkbench(vid: Record<string, any>, targetMode: '
       videoForm.model = 'seedance2.6-flash'
       videoForm.connection_id = ''
       normalizeVideoModel()
-      showToast('info', '已为您切至 seedance2.6-flash（提交前请确认已添加「视频分组」密钥）')
+      showToast('info', '已为您切至 seedance2.6-flash')
     }
   }
 
@@ -8063,11 +7958,10 @@ async function upgradeKlingDraftToMaster() {
   const srcJob = videoJob.value
   if (!draftId || !srcJob || isVideoSubmitLocked.value) return
   const secs = Math.max(4, Number(srcJob.seconds) || 5)
-  const estUsd = (secs * 0.75).toFixed(2)
   const confirmed = await requestConfirmation({
     title: '一键转 1080P 高清正片？',
-    message: `将基于当前已完成的 480P 样片（${secs} 秒，${srcJob.aspect_ratio || '16:9'}）直接升格为同画面、同时长、同画幅的 1080P 正式成片（预计消耗 $${estUsd}，每条样片 7 天内限转正 1 次）。`,
-    confirmLabel: `确认转正 ($${estUsd})`,
+    message: `将基于当前已完成的 480P 样片（${secs} 秒，${srcJob.aspect_ratio || '16:9'}）直接升格为同画面、同时长、同画幅的 1080P 正式成片（每条样片 7 天内限转正 1 次）。`,
+    confirmLabel: '确认转正 1080P',
     cancelLabel: '稍后再说',
   })
   if (!confirmed) return
@@ -8094,6 +7988,9 @@ async function upgradeKlingDraftToMaster() {
     videoStartedAt.value = Date.parse(created.started_at || created.created_at || '') || Date.now()
     videoElapsed.value = 0
     mobileStudioPane.value = 'stage'
+    if (typeof window !== 'undefined' && window.innerWidth <= 820) {
+      nextTick(() => imageStageCardEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    }
     upsertJobHistory(created)
     startPollingJob(created.id)
     showToast('success', '已提交可灵 1080P 正片转正任务')
@@ -8274,6 +8171,9 @@ async function createVideoJob() {
       videoStartedAt.value = Date.parse(created.started_at || created.created_at || '') || Date.now()
       videoElapsed.value = 0
       mobileStudioPane.value = 'stage'
+      if (typeof window !== 'undefined' && window.innerWidth <= 820) {
+        nextTick(() => videoStageCardEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+      }
       upsertJobHistory(created)
       startPollingJob(created.id)
     } catch (innerErr) {
@@ -8473,7 +8373,7 @@ function startNewAgentSession() {
   retryModelMenuMsgId.value = ''
   agentAssetPickerOpen.value = false
   agentInspectorOpen.value = false
-  if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+  if (typeof window !== 'undefined' && window.innerWidth <= 820) {
     agentSidebarOpen.value = false
   }
 }

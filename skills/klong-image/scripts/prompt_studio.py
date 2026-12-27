@@ -1494,7 +1494,7 @@ class Settings:
                 raise ValueError("环境变量连接当前不可用")
         elif connection_id.startswith("preset-"):
             if not any(p["id"] == connection_id for p in preset_environment_connections()):
-                raise ValueError("内置福利连接不存在")
+                raise ValueError("服务端预设连接不存在")
         elif not self._stored_connection(connection_id):
             raise ValueError("连接配置不存在")
         with self.lock:

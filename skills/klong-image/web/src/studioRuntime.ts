@@ -1133,7 +1133,7 @@ class BrowserRuntime implements StudioRuntime {
             .filter((p: any) => plainRecord(p) && p.id && p.proxy_base && isPresetProxyUrl(p.proxy_base))
             .map((p: any) => ({
               id: String(p.id).trim(),
-              name: String(p.name || '官方福利').trim(),
+              name: String(p.name || '服务端预设').trim(),
               proxy_base: String(p.proxy_base).trim().replace(/\/+$/, ''),
               display_url: String(p.display_url || `${DEFAULT_BASE_URL} (服务端安全托管)`).trim(),
               allowed_models: Array.isArray(p.allowed_models) ? p.allowed_models.map((m: any) => String(m || '').trim()).filter(Boolean) : [],
@@ -1324,7 +1324,7 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async saveConnection(connectionId: string, payload: Record<string, any>) {
-    if (connectionId.startsWith('preset-')) throw new Error('官方内置福利通道不可修改')
+    if (connectionId.startsWith('preset-')) throw new Error('服务端预设连接不可修改')
     const current = connectionId ? await this.db.get('connections', connectionId) as StoredConnection | undefined : undefined
     const name = String(payload.name || current?.name || '').trim()
     if (!name || name.length > 60) throw new Error('连接名称不能为空且不能超过 60 个字符')
@@ -1374,7 +1374,7 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async deleteConnection(connectionId: string) {
-    if (connectionId.startsWith('preset-')) throw new Error('官方内置福利通道不可删除')
+    if (connectionId.startsWith('preset-')) throw new Error('服务端预设连接不可删除')
     await this.db.delete('connections', connectionId)
     const activeId = await this.db.get('settings', 'active-connection-id')
     if (activeId === connectionId) await this.db.delete('settings', 'active-connection-id')
@@ -1464,7 +1464,7 @@ class BrowserRuntime implements StudioRuntime {
     if (connId.startsWith('preset-')) {
       const presets = await this.loadServerPresets(true)
       const hit = presets.find((p) => p.id === connId)
-      if (!hit) throw new Error('内置福利通道不存在')
+      if (!hit) throw new Error('服务端预设连接不存在')
       return {
         ok: true,
         models: hit.models,
@@ -2237,7 +2237,7 @@ class BrowserRuntime implements StudioRuntime {
       if (!running || !['queued', 'running'].includes(String(running.status || ''))) continue
       const connId = String(running.connection_id || '')
       if (connId.startsWith('preset-') || running.is_preset) {
-        throw new Error('免费体验通道同时仅限运行 1 个任务（单并发），请等待当前任务完成，或在右上角填入个人密钥解锁高并发与多模型并行')
+        throw new Error('服务端预设连接同时仅限运行 1 个任务（单并发），请等待当前任务完成，或在右上角配置个人密钥解锁多并发并行')
       }
     }
   }
