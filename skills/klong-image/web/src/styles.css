@@ -1858,11 +1858,11 @@ html[data-theme="light"] .ka-keyring-pill:hover {
   flex-wrap: wrap;
 }
 
-/* Floating Bottom Composer Card */
+/* Floating Bottom Composer Card (Sleek 2-Row Native Chat Bar) */
 .ka-composer-dock {
   position: relative;
   flex-shrink: 0;
-  padding: 8px 24px 20px;
+  padding: 8px 24px 18px;
   background: linear-gradient(to top, var(--st-bg) 74%, transparent);
 }
 
@@ -1873,33 +1873,48 @@ html[data-theme="light"] .ka-keyring-pill:hover {
   border-radius: var(--st-radius-xl);
   background: var(--st-card);
   border: 1px solid var(--st-border-strong);
-  box-shadow: var(--st-shadow-float);
-  padding: 14px 16px 12px;
+  box-shadow: var(--st-shadow-card);
+  padding: 12px 14px 10px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 9px;
   position: relative;
-  transition: border-color 0.16s ease;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 .ka-composer-card:focus-within {
   border-color: var(--st-border-focus);
 }
 .ka-composer-card.is-dragover {
   border-color: var(--st-ok);
-  box-shadow: 0 0 0 2px var(--st-ok-soft), var(--st-shadow-float);
+  box-shadow: 0 0 0 2px var(--st-ok-soft), var(--st-shadow-card);
 }
 
+.ka-composer-attachments,
 .ka-composer-asset-strip {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 7px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px;
+}
+.ka-composer-attachments::-webkit-scrollbar,
+.ka-composer-asset-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.ka-composer-thumb {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 11px;
 }
 
 .ka-composer-top {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  width: 100%;
 }
 
 .ka-ref-dash {
@@ -1922,16 +1937,19 @@ html[data-theme="light"] .ka-keyring-pill:hover {
 
 .ka-composer-input {
   flex: 1;
-  min-height: 48px;
+  width: 100%;
+  min-height: 28px;
+  height: 28px;
   max-height: 150px;
   border: 0;
   outline: none;
   resize: none;
+  overflow-y: hidden;
   background: transparent;
   font-size: 14px;
-  line-height: 1.56;
+  line-height: 22px;
   color: var(--st-text);
-  padding-top: 3px;
+  padding: 2px 2px;
 }
 .ka-composer-input::placeholder {
   color: var(--st-text-3);
@@ -1942,25 +1960,37 @@ html[data-theme="light"] .ka-keyring-pill:hover {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .ka-composer-pills {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.ka-composer-pills::-webkit-scrollbar {
+  display: none;
+}
+.ka-composer-pills > * {
+  flex-shrink: 0;
 }
 
 .ka-composer-pill-btn {
   height: 30px;
-  padding: 0 12px;
+  padding: 0 11px;
   border-radius: 999px;
   background: var(--st-card-2);
   border: 1px solid var(--st-border);
   color: var(--st-text-2);
   font-size: 12px;
   font-weight: 560;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1981,32 +2011,52 @@ html[data-theme="light"] .ka-keyring-pill:hover {
   width: 30px;
   height: 30px;
   padding: 0;
-  border-radius: 50%;
+  border-radius: 999px;
   background: var(--st-card-2);
   border: 1px solid var(--st-border);
   color: var(--st-text-2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   flex-shrink: 0;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.ka-composer-icon-pill:hover {
+.ka-composer-icon-pill:hover,
+.ka-composer-icon-pill.active {
   background: var(--st-card-3);
   border-color: var(--st-border-strong);
   color: var(--st-text);
 }
+.ka-composer-icon-pill.is-attach:has(.ka-attach-count) {
+  width: auto;
+  padding: 0 9px;
+  color: var(--st-ok);
+  border-color: var(--st-ok-border);
+  background: var(--st-ok-soft);
+}
+
+.ka-attach-count {
+  font-size: 11px;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
 
 .ka-send-btn {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   background: var(--st-cta);
   color: var(--st-cta-fg);
   display: grid;
   place-items: center;
-  transition: transform 0.14s var(--st-ease-out), background 0.14s ease;
+  transition: transform 0.14s var(--st-ease-out), background 0.14s ease, opacity 0.14s ease;
   flex-shrink: 0;
+}
+.ka-send-btn:disabled {
+  background: var(--st-card-3);
+  color: var(--st-text-3);
+  opacity: 0.52;
 }
 .ka-send-btn:hover:not(:disabled) {
   background: var(--st-cta-hover);
@@ -4387,6 +4437,7 @@ html[data-theme="light"] .ka-ratio-tile.active {
 
 /* Desktop Defaults for Mobile-Only Elements */
 .ka-mobile-menu-btn,
+.ka-mobile-newchat-btn,
 .ka-mobile-nav-title,
 .ka-mobile-inspector-btn,
 .ka-keyring-text-mobile,
@@ -4540,7 +4591,8 @@ html[data-theme="light"] .ka-ratio-tile.active {
     display: none !important;
   }
 
-  .ka-mobile-menu-btn {
+  .ka-mobile-menu-btn,
+  .ka-mobile-newchat-btn {
     width: 32px;
     height: 32px;
     border-radius: 999px;
@@ -4550,7 +4602,8 @@ html[data-theme="light"] .ka-ratio-tile.active {
     color: var(--st-text-2);
     flex-shrink: 0;
   }
-  .ka-mobile-menu-btn:active {
+  .ka-mobile-menu-btn:active,
+  .ka-mobile-newchat-btn:active {
     background: var(--st-capsule-track);
   }
 
@@ -4696,19 +4749,51 @@ html[data-theme="light"] .ka-ratio-tile.active {
     padding: 10px 14px;
   }
   .ka-composer-dock {
-    padding: 6px 10px 10px !important;
+    padding: 4px 10px 8px !important;
   }
   .ka-composer-card {
-    border-radius: 20px;
-    padding: 10px 12px;
-    gap: 8px;
+    border-radius: 18px;
+    padding: 10px 11px 8px;
+    gap: 7px;
   }
   .ka-ref-dash {
     width: 42px;
     height: 42px;
   }
   .ka-composer-input {
-    min-height: 40px;
+    min-height: 24px;
+    height: 24px;
+    line-height: 22px;
+    padding: 1px 2px;
+  }
+  .ka-composer-bottom {
+    gap: 6px;
+  }
+  .ka-composer-pills {
+    gap: 5px;
+  }
+  .ka-composer-pills .ka-select-root.variant-pill .ka-select-trigger {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .ka-composer-pills .ka-composer-model-select.ka-select-root.variant-pill .ka-select-trigger {
+    max-width: 136px;
+  }
+  .ka-composer-pill-btn {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .ka-composer-icon-pill {
+    width: 28px;
+    height: 28px;
+  }
+  .ka-send-btn {
+    width: 31px;
+    height: 31px;
   }
 
   .ka-inspector-sheet-grab {

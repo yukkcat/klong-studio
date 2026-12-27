@@ -59,6 +59,17 @@
         <!-- Right Ghost Icon Utilities + Status Keyring Pill -->
         <div class="ka-nav-right">
           <button
+            v-if="activeView === 'agent'"
+            type="button"
+            class="ka-mobile-newchat-btn"
+            title="开启新对话"
+            aria-label="开启新对话"
+            @click="startNewAgentSession"
+          >
+            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>
+          </button>
+
+          <button
             v-if="activeView === 'agent' && inspectorEntries.length"
             type="button"
             class="ka-mobile-inspector-btn"
@@ -806,16 +817,26 @@
                 @dragleave="agentDragOver = false"
                 @drop.prevent="onAgentDrop"
               >
+                <!-- Attached Image Thumbnails (Horizontal Strip Above Textarea) -->
+                <div v-if="agentAttachedAssets.length" class="ka-composer-attachments">
+                  <div v-for="a in agentAttachedAssets" :key="a.id" class="ka-ref-tile ka-composer-thumb">
+                    <img :src="a.url" :alt="a.name" />
+                    <button type="button" class="ka-ref-del" title="移除此参考图" @click="removeAgentAsset(a.id)">
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </div>
+                </div>
+
                 <!-- Quick Asset Reference Strip (+ Direct Local Upload Tile) -->
                 <div v-if="agentAssetPickerOpen" class="ka-composer-asset-strip">
                   <button
                     type="button"
                     class="ka-ref-dash"
-                    style="width: 46px; height: 46px; flex-shrink: 0; font-size: 10.5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px"
+                    style="width: 44px; height: 44px; flex-shrink: 0; font-size: 10.5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px"
                     title="从本地相册或电脑上传图片"
                     @click="agentFileInput?.click()"
                   >
-                    <Icon icon="lucide:upload" width="14" height="14" />
+                    <Icon icon="lucide:upload" width="13.5" height="13.5" />
                     <span>上传</span>
                   </button>
                   <div
@@ -824,7 +845,7 @@
                     role="button"
                     tabindex="0"
                     class="ka-ref-tile ka-picker-tile"
-                    style="width: 46px; height: 46px; flex-shrink: 0"
+                    style="width: 44px; height: 44px; flex-shrink: 0"
                     :title="img.name"
                     @click="attachAgentAsset(img)"
                     @keydown.enter.prevent="attachAgentAsset(img)"
@@ -843,28 +864,12 @@
                 </div>
 
                 <div class="ka-composer-top">
-                  <button
-                    type="button"
-                    class="ka-ref-dash"
-                    :disabled="uploadingAgentImage"
-                    :title="boardImageAssets.length ? '上传本地图片或引用近期作品' : '上传或粘贴参考图'"
-                    @click="onAgentRefClick"
-                  >
-                    <Icon :icon="uploadingAgentImage ? 'lucide:loader-circle' : 'lucide:image-plus'" :class="{ spin: uploadingAgentImage }" width="18" height="18" />
-                  </button>
-
-                  <div v-for="a in agentAttachedAssets" :key="a.id" class="ka-ref-tile">
-                    <img :src="a.url" :alt="a.name" />
-                    <button type="button" class="ka-ref-del" @click="removeAgentAsset(a.id)">
-                      <Icon icon="lucide:x" width="10" height="10" />
-                    </button>
-                  </div>
-
                   <textarea
                     ref="agentInputEl"
                     v-model="agentDraft"
+                    rows="1"
                     class="ka-composer-input"
-                    placeholder="输入 / 呼出快捷创作指令，粘贴/拖入图片识图，或直接描述画面与镜头意图…"
+                    :placeholder="agentComposerPlaceholder"
                     @input="resizeAgentComposer"
                     @keydown="onAgentKeydown"
                   ></textarea>
@@ -872,7 +877,22 @@
 
                 <div class="ka-composer-bottom">
                   <div class="ka-composer-pills">
+                    <button
+                      type="button"
+                      class="ka-composer-icon-pill is-attach"
+                      :class="{ active: agentAssetPickerOpen || agentAttachedAssets.length > 0 }"
+                      :disabled="uploadingAgentImage"
+                      :title="boardImageAssets.length ? '上传本地图片或引用近期作品' : '上传或粘贴参考图'"
+                      aria-label="添加参考图"
+                      @click="onAgentRefClick"
+                    >
+                      <Icon v-if="uploadingAgentImage" icon="lucide:loader-circle" class="spin" width="14.5" height="14.5" />
+                      <svg v-else width="14.5" height="14.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="3" ry="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+                      <span v-if="agentAttachedAssets.length" class="ka-attach-count">{{ agentAttachedAssets.length }}</span>
+                    </button>
+
                     <CustomSelect
+                      v-if="runtimeMode === 'local' || windowWidth > 820"
                       :model-value="agentEngine"
                       :options="agentEngineSelectOptions"
                       variant="pill"
@@ -883,11 +903,12 @@
 
                     <CustomSelect
                       v-if="agentEngine === 'api'"
+                      class="ka-composer-model-select"
                       :model-value="resolveScopedModelValue(agentConnectionId, agentModel, agentModelSelectOptions)"
                       :options="agentModelSelectOptions"
                       variant="pill"
                       :unconfigured="!hasAnyReadyKey"
-                      :placeholder="!hasAnyReadyKey ? '配置密钥' : '选择对话模型'"
+                      :placeholder="!hasAnyReadyKey ? '配置密钥' : '选择模型'"
                       search-placeholder="搜索对话模型或分组…"
                       empty-text="当前密钥下暂无对话模型"
                       show-empty-action
@@ -900,6 +921,7 @@
                     />
                     <CustomSelect
                       v-else
+                      class="ka-composer-model-select"
                       :model-value="cliAgentModel"
                       :options="cliModelSelectOptions"
                       variant="pill"
@@ -937,13 +959,13 @@
                       "
                       @click="toggleAgentApprovalMode"
                     >
-                      <Icon :icon="agentApprovalMode === 'manual' ? 'lucide:shield-check' : 'lucide:zap'" width="13" height="13" />
-                      <span>{{ agentApprovalMode === 'manual' ? '手动审批' : '自动执行' }}</span>
+                      <Icon :icon="agentApprovalMode === 'manual' ? 'lucide:shield-check' : 'lucide:zap'" width="12.5" height="12.5" />
+                      <span>{{ windowWidth <= 820 ? (agentApprovalMode === 'manual' ? '审批' : '自动') : (agentApprovalMode === 'manual' ? '手动审批' : '自动执行') }}</span>
                     </button>
 
                     <button
                       type="button"
-                      class="ka-composer-icon-pill"
+                      class="ka-composer-icon-pill hide-mobile"
                       title="开启新对话"
                       aria-label="开启新对话"
                       @click="startNewAgentSession"
@@ -959,17 +981,17 @@
                     title="停止生成"
                     @click="stopAgentTurn"
                   >
-                    <Icon icon="lucide:square" width="13" height="13" />
+                    <Icon icon="lucide:square" width="12" height="12" />
                   </button>
                   <button
                     v-else
                     type="button"
                     class="ka-send-btn"
-                    :disabled="!agentDraft.trim()"
+                    :disabled="!agentDraft.trim() && !agentAttachedAssets.length"
                     title="发送 (Enter)"
                     @click="submitAgentTurn"
                   >
-                    <Icon icon="lucide:arrow-up" width="16" height="16" />
+                    <Icon icon="lucide:arrow-up" width="15.5" height="15.5" />
                   </button>
                 </div>
               </div>
@@ -5399,17 +5421,24 @@ const cliModelSelectOptions = computed<SelectOption[]>(() => {
   return opts
 })
 
-const EFFORT_META: Record<string, { label: string; short: string; sublabel: string }> = {
-  auto: { label: '思考: 自动', short: '', sublabel: '跟随模型默认推理策略' },
-  low: { label: '思考: 低', short: '思考: 低', sublabel: '轻量快速推理' },
-  medium: { label: '思考: 中', short: '思考: 中', sublabel: '均衡思考深度' },
-  high: { label: '思考: 高', short: '思考: 高', sublabel: '深度逻辑推理' },
-  xhigh: { label: '思考: 超高', short: '思考: 超高', sublabel: '高强度复杂推理' },
-  max: { label: '思考: 极致', short: '思考: 极致', sublabel: '最大推理预算' },
-  ultra: { label: '思考: Ultra', short: '思考: Ultra', sublabel: '旗舰满血深度思考' },
+const EFFORT_META: Record<string, { label: string; compact: string; short: string; sublabel: string }> = {
+  auto: { label: '思考: 自动', compact: '自动', short: '', sublabel: '跟随模型默认推理策略' },
+  low: { label: '思考: 低', compact: '低', short: '思考: 低', sublabel: '轻量快速推理' },
+  medium: { label: '思考: 中', compact: '中', short: '思考: 中', sublabel: '均衡思考深度' },
+  high: { label: '思考: 高', compact: '高', short: '思考: 高', sublabel: '深度逻辑推理' },
+  xhigh: { label: '思考: 超高', compact: '超高', short: '思考: 超高', sublabel: '高强度复杂推理' },
+  max: { label: '思考: 极致', compact: '极致', short: '思考: 极致', sublabel: '最大推理预算' },
+  ultra: { label: '思考: Ultra', compact: 'Ultra', short: '思考: Ultra', sublabel: '旗舰满血深度思考' },
 }
 
+const agentComposerPlaceholder = computed(() => (
+  windowWidth.value <= 820
+    ? '描述画面创意或直接提问…'
+    : '输入 / 呼出快捷创作指令，粘贴或拖入图片识图，或直接描述画面与镜头意图…'
+))
+
 const reasoningEffortSelectOptions = computed<SelectOption[]>(() => {
+  const isCompact = windowWidth.value <= 820
   let keys: string[] = ['auto', 'low', 'medium', 'high', 'xhigh']
   if (agentEngine.value !== 'api') {
     const rt = activeCliRuntime.value
@@ -5420,10 +5449,10 @@ const reasoningEffortSelectOptions = computed<SelectOption[]>(() => {
     keys = ['auto', ...modelEfforts.filter((k) => k !== 'auto')]
   }
   return keys.map((k) => {
-    const meta = EFFORT_META[k] || { label: `思考: ${k}`, short: `思考: ${k}`, sublabel: '' }
+    const meta = EFFORT_META[k] || { label: `思考: ${k}`, compact: k, short: `思考: ${k}`, sublabel: '' }
     return {
       value: k,
-      label: meta.label,
+      label: isCompact ? meta.compact : meta.label,
       badge: k === 'auto' ? undefined : k,
     }
   })
@@ -8428,8 +8457,18 @@ function onAgentDrop(event: DragEvent) {
 function resizeAgentComposer() {
   const el = agentInputEl.value
   if (!el) return
+  const isMobile = typeof window !== 'undefined' && window.innerWidth <= 820
+  const minH = isMobile ? 24 : 28
+  const maxH = isMobile ? 116 : 150
+  if (!agentDraft.value) {
+    el.style.height = `${minH}px`
+    el.style.overflowY = 'hidden'
+    return
+  }
   el.style.height = 'auto'
-  el.style.height = `${Math.min(150, Math.max(44, el.scrollHeight))}px`
+  const nextH = Math.min(maxH, Math.max(minH, el.scrollHeight))
+  el.style.height = `${nextH}px`
+  el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden'
 }
 
 function attachAgentAsset(asset: Record<string, any>) {
@@ -8596,16 +8635,14 @@ function onAgentKeydown(event: KeyboardEvent) {
 }
 
 function submitAgentTurn() {
-  const text = agentDraft.value.trim()
+  const text = agentDraft.value.trim() || (agentAttachedAssets.value.length ? '请帮我分析这张参考图' : '')
   if (!text || isAgentRunning.value) return
   const assetIds = agentAttachedAssets.value.map((a) => String(a.id))
   agentDraft.value = ''
   agentAttachedAssets.value = []
   agentAssetPickerOpen.value = false
   retryModelMenuMsgId.value = ''
-  void nextTick(() => {
-    if (agentInputEl.value) agentInputEl.value.style.height = ''
-  })
+  void nextTick(() => resizeAgentComposer())
   void sendAgentMessage({ message: text, assetIds })
 }
 
