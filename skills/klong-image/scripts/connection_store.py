@@ -329,7 +329,7 @@ def preset_environment_connections(environ: Mapping[str, str] | None = None) -> 
         key = str(environment.get(f"KLONG_PRESET_{idx}_KEY", "")).strip()
         if not key:
             continue
-        name = clean(environment.get(f"KLONG_PRESET_{idx}_NAME")) or f"官方福利 {idx}"
+        name = clean(environment.get(f"KLONG_PRESET_{idx}_NAME")) or f"内置密钥 {idx}"
         raw_url = clean(environment.get(f"KLONG_PRESET_{idx}_URL")) or global_url
         try:
             base_url = validate_base_url(raw_url)

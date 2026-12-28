@@ -1,110 +1,29 @@
 <template>
   <div class="ka-app" :class="[`is-view-${activeView}`, { 'is-kbd-open': isMobileKeyboardOpen }]">
-    <!-- ==================== 1. TOP NAVIGATION BAR (aigate 3-Column Symmetric Frosted Style) ==================== -->
-    <header class="ka-navbar">
-      <div class="ka-navbar-inner">
-        <div class="ka-brand">
-          <button
-            v-if="activeView === 'agent'"
-            type="button"
-            class="ka-mobile-menu-btn"
-            title="对话记录"
-            @click="toggleAgentSidebar"
-          >
-            <Icon icon="lucide:panel-left" width="17" height="17" />
-          </button>
-
-          <a
-            class="ka-brand-home ka-brand-link"
-            href="https://github.com/yukkcat/klong-studio"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="GitHub 开源仓库 (yukkcat/klong-studio)"
-          >
-            <span class="ka-dino-badge">
-              <img src="/logo.png" alt="小恐龙" />
-            </span>
-            <span class="ka-brand-title">小恐龙工作台</span>
-          </a>
-
-          <button type="button" class="ka-brand-home ka-mobile-brand-btn" @click="switchView('agent')">
-            <span class="ka-dino-badge">
-              <img src="/logo.png" alt="小恐龙" />
-            </span>
-            <span class="ka-mobile-nav-title">{{ mobileHeaderTitle }}</span>
-          </button>
-
-          <button
-            type="button"
-            class="ka-ver-pill ka-ver-btn mono"
-            :class="{ 'has-update': updateAvailable }"
-            :title="updateAvailable ? `发现新版本 ${updateStatus.latestVersion}，点击查看更新` : '版本信息与检查更新'"
-            @click="openSettings('updates')"
-          >
-            <span v-if="updateAvailable" class="ka-upd-dot"></span>
-            <span>{{ updateAvailable && updateStatus.latestVersion ? `v${appVersion} -> v${String(updateStatus.latestVersion).replace(/^v/i, '')}` : `v${appVersion}` }}</span>
-          </button>
-        </div>
-
-        <!-- Center Concentric Capsule Switcher -->
-        <nav class="ka-nav-center" aria-label="主工作区导航">
-          <SegmentedTabs
-            :model-value="activeView"
-            :options="headerNavOptions"
-            variant="capsule"
-            aria-label="主工作区导航"
-            @update:model-value="switchView($event)"
-          />
-        </nav>
-
-        <!-- Right Ghost Icon Utilities + Status Keyring Pill -->
-        <div class="ka-nav-right">
-          <button
-            v-if="activeView === 'agent'"
-            type="button"
-            class="ka-mobile-newchat-btn"
-            title="开启新对话"
-            aria-label="开启新对话"
-            @click="startNewAgentSession"
-          >
-            <svg width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>
-          </button>
-
-          <button
-            v-if="activeView === 'agent' && inspectorEntries.length"
-            type="button"
-            class="ka-mobile-inspector-btn"
-            @click="agentInspectorOpen = !agentInspectorOpen"
-          >
-            <span class="ka-inspector-dot" :class="{ running: hasRunningInspectorJob }"></span>
-            <span>执行台</span>
-          </button>
-
-          <button
-            type="button"
-            class="ka-ghost-icon"
-            :title="colorTheme === 'dark' ? '切换浅色主题' : '切换深色主题'"
-            aria-label="切换主题"
-            @click="toggleColorTheme"
-          >
-            <svg v-if="colorTheme === 'dark'" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-            <svg v-else width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-          </button>
-
-          <button
-            type="button"
-            class="ka-keyring-pill"
-            :class="{ unconfigured: !hasAnyReadyKey }"
-            title="管理 API 密钥与网络设置"
-            @click="openSettings('connections')"
-          >
-            <span class="ka-status-dot"></span>
-            <span class="ka-keyring-text-desktop">{{ !hasAnyReadyKey ? '配置密钥' : onlyPresetKeys ? `预设连接 (${readyGroupCount})` : (readyGroupCount > 1 ? `${readyGroupCount} 组密钥` : activeConnectionLabel) }}</span>
-            <span class="ka-keyring-text-mobile">{{ !hasAnyReadyKey ? '配密钥' : (readyGroupCount > 1 ? `${readyGroupCount} 组` : '已连接') }}</span>
-          </button>
-        </div>
-      </div>
-    </header>
+    <!-- ==================== 1. TOP NAVIGATION BAR (Modular aigate 3-Column Symmetric Frosted Header) ==================== -->
+    <TopNavbar
+      :active-view="activeView"
+      :nav-options="headerNavOptions"
+      :mobile-header-title="mobileHeaderTitle"
+      :app-version="appVersion"
+      :latest-version="updateStatus.latestVersion"
+      :update-available="updateAvailable"
+      :color-theme="colorTheme"
+      :has-any-ready-key="hasAnyReadyKey"
+      :only-preset-keys="onlyPresetKeys"
+      :ready-group-count="readyGroupCount"
+      :active-connection-label="activeConnectionLabel"
+      :is-bridged-local="isBridgedLocal"
+      :inspector-count="inspectorEntries.length"
+      :has-running-inspector-job="hasRunningInspectorJob"
+      @switch-view="switchView($event)"
+      @toggle-sidebar="toggleAgentSidebar"
+      @new-chat="startNewAgentSession"
+      @toggle-inspector="agentInspectorOpen = !agentInspectorOpen"
+      @toggle-theme="toggleColorTheme"
+      @open-settings="openSettings($event)"
+      @open-updater="openUpdaterModal"
+    />
 
     <!-- ==================== 2. MAIN VIEWPORT ==================== -->
     <main class="ka-main">
@@ -1001,28 +920,37 @@
           />
         </section>
 
-        <!-- ---------- PAGE 2: 图片 (Compact aigate-Style Studio + Natural Responsive Flow) ---------- -->
+        <!-- ---------- PAGE 2: 图片 (Compact aigate-Style Studio + Mobile Segmented Pane) ---------- -->
         <section
           v-else-if="activeView === 'create'"
           key="create"
           class="ka-workbench"
+          :class="`is-mobile-${mobileStudioPane}`"
         >
+          <div class="ka-mobile-studio-switch">
+            <SegmentedTabs
+              v-model="mobileStudioPane"
+              :options="mobileImagePaneOptions"
+              variant="capsule"
+              size="sm"
+              block
+              aria-label="图片工作区切换"
+            />
+          </div>
+
           <aside class="ka-control-card" aria-label="生图控制栏">
             <div class="ka-control-scroll">
             <div class="ka-field">
               <div class="ka-label">
                 <span>画面提示词</span>
-                <div style="display: inline-flex; align-items: center; gap: 10px">
-                  <button
-                    type="button"
-                    class="ka-link"
-                    title="输入 @ 或点击此处选择/上传参考图并插入 @图1、@图2"
-                    @click="imageMentionEl?.openMenuAtCursor()"
-                  >
-                    @ 引用参考图
-                  </button>
-                  <button type="button" class="ka-link" @click="switchView('prompts')">提示词集 ↗</button>
-                </div>
+                <button
+                  type="button"
+                  class="ka-link"
+                  title="输入 @ 或点击此处选择/上传参考图并插入 @图1、@图2"
+                  @click="imageMentionEl?.openMenuAtCursor()"
+                >
+                  @ 引用参考图
+                </button>
               </div>
               <PromptMentionPopover
                 ref="imageMentionEl"
@@ -1031,7 +959,7 @@
                 :image-count="inputImages.length"
                 :can-upload-image="inputImages.length < MAX_INPUT_IMAGES"
                 :can-pick-gallery-image="inputImages.length < MAX_INPUT_IMAGES && allImageAssets.length > 0"
-                placeholder="描述画面主体、构图、光线与材质；输入 @ 可直接关联 @图1 / @图2… (Cmd/Ctrl + Enter 生成)"
+                placeholder="描述画面主体、构图、光线与材质；输入 @ 可关联 @图1 / @图2…"
                 @submit="!isImageSubmitLocked && (form.prompt.trim() || inputImages.length) && createJob()"
                 @request-upload-image="onImageMentionRequestUpload"
                 @request-pick-gallery-image="onImageMentionRequestGallery"
@@ -1042,15 +970,7 @@
             <div class="ka-field">
               <div class="ka-label">
                 <span>参考图片</span>
-                <div style="display: inline-flex; align-items: center; gap: 10px">
-                  <button
-                    type="button"
-                    class="ka-link"
-                    title="打开内置轻量微画布：支持多图拼贴摆位、运镜箭头与局部涂抹重绘蒙版"
-                    @click="openCanvasComposerFromImage"
-                  >
-                    画布构图
-                  </button>
+                <div class="ka-inline-actions">
                   <button
                     v-if="allImageAssets.length"
                     type="button"
@@ -1063,12 +983,10 @@
                     v-if="inputImages.length"
                     type="button"
                     class="ka-link"
-                    style="color: var(--st-text-3)"
                     @click="clearInputImages"
                   >
-                    清空
+                    清空 ({{ inputImages.length }})
                   </button>
-                  <small style="font-weight: 400; color: var(--st-text-3)">{{ inputImages.length ? `${inputImages.length}/16 (可拖拽调序)` : '可选' }}</small>
                 </div>
               </div>
               <input ref="imageFileInput" type="file" accept="image/png,image/jpeg,image/webp" multiple style="display: none" @change="onImageFilePick" />
@@ -1168,28 +1086,6 @@
               </div>
             </div>
 
-            <div
-              v-if="isGptImageModel(form.model) && inputImages.length && !['gif', 'svg'].includes(form.output_format)"
-              class="ka-field"
-            >
-              <div class="ka-label">
-                <span>蒙版局部重绘 (Mask)</span>
-                <small style="font-weight: 400; color: var(--st-text-3)">透明区域为重绘区，可选</small>
-              </div>
-              <input ref="maskFileInput" type="file" accept="image/png,image/webp" style="display: none" @change="onMaskFilePick" />
-              <div class="ka-ref-grid">
-                <div v-if="maskPreviewUrl" class="ka-ref-tile">
-                  <img :src="maskPreviewUrl" alt="蒙版" />
-                  <button type="button" class="ka-ref-del" @click="clearMaskImage">
-                    <Icon icon="lucide:x" width="10" height="10" />
-                  </button>
-                </div>
-                <button v-else type="button" class="ka-ref-dash" title="上传透明 PNG 蒙版图" @click="maskFileInput?.click()">
-                  <Icon icon="lucide:plus" width="16" height="16" />
-                </button>
-              </div>
-            </div>
-
             <div class="ka-field">
               <div class="ka-label"><span>模型</span></div>
               <CustomSelect
@@ -1213,7 +1109,7 @@
             <div class="ka-field">
               <div class="ka-label">
                 <span>画面比例</span>
-                <div style="display: inline-flex; align-items: center; gap: 10px">
+                <div class="ka-inline-actions">
                   <button
                     type="button"
                     class="ka-link"
@@ -1228,7 +1124,7 @@
                     :class="{ 'is-active-link': showExtendedImageRatios }"
                     @click="moreImageRatiosOpen = !showExtendedImageRatios"
                   >
-                    {{ showExtendedImageRatios ? '收起更多' : '更多比例' }}
+                    {{ showExtendedImageRatios ? '收起' : '更多' }}
                   </button>
                 </div>
               </div>
@@ -1245,7 +1141,7 @@
                   <span>{{ r }}</span>
                 </button>
               </div>
-              <div v-if="showExtendedImageRatios" class="ka-ratio-grid cols-3 is-compact" style="margin-top: 2px">
+              <div v-if="showExtendedImageRatios" class="ka-ratio-grid cols-3 is-compact">
                 <button
                   v-for="r in extendedImageRatios"
                   :key="r"
@@ -1273,14 +1169,6 @@
               />
             </div>
 
-            <div v-if="isExactImageModel(form.model)" class="ka-field">
-              <div class="ka-label">
-                <span>精确像素尺寸</span>
-                <small style="font-weight: 400; color: var(--st-text-3)">宽x高</small>
-              </div>
-              <input v-model="form.size" class="ka-input" placeholder="例如 1920x1080" />
-            </div>
-
             <div class="ka-field">
               <div class="ka-label"><span>生成张数</span></div>
               <SegmentedTabs
@@ -1293,79 +1181,117 @@
               />
             </div>
 
-            <div v-if="form.count > 1" class="ka-field">
-              <div class="ka-label">
-                <span>并发策略</span>
-                <small style="font-weight: 400; color: var(--st-text-3)">
-                  {{ isImageOnPreset ? '预设连接限 1 并发' : `实际并发 ${resolveConcurrencyChoice(form.model, form.count, concurrencyMode)}` }}
-                </small>
-              </div>
-              <SegmentedTabs
-                :model-value="isImageOnPreset ? '1' : concurrencyMode"
-                :options="concurrencyModeOptions"
-                variant="capsule"
-                size="sm"
-                block
-                aria-label="并发策略"
-                @update:model-value="!isImageOnPreset && (concurrencyMode = String($event))"
-              />
-            </div>
-
-            <div class="ka-field-row is-compact-selects">
-              <div class="ka-field" style="flex: 1; min-width: 0">
-                <div class="ka-label"><span>输出格式</span></div>
-                <CustomSelect
-                  v-model="form.output_format"
-                  :options="outputFormatOptions"
-                  variant="field"
-                  :searchable="false"
-                  :min-menu-width="148"
-                />
-              </div>
-
-              <div v-if="supportedQualities.length" class="ka-field" style="flex: 1; min-width: 0">
-                <div class="ka-label"><span>质量档位</span></div>
-                <CustomSelect
-                  v-model="form.quality"
-                  :options="qualitySelectOptions"
-                  variant="field"
-                  :searchable="false"
-                  :min-menu-width="148"
-                />
-              </div>
-
-              <div class="ka-field" style="flex: 1; min-width: 0">
-                <div class="ka-label"><span>响应交付</span></div>
-                <CustomSelect
-                  v-model="form.delivery"
-                  :options="deliverySelectOptions"
-                  variant="field"
-                  :searchable="false"
-                  :min-menu-width="140"
-                />
-              </div>
-            </div>
-
-            <div v-if="form.output_format === 'gif'" class="ka-field" style="padding: 10px 12px; border-radius: 12px; background: var(--st-inset); border: 1px solid var(--st-border); gap: 8px">
-              <div class="ka-label">
-                <span>GIF 动图参数</span>
-                <button
-                  type="button"
-                  class="ka-link"
-                  :style="{ color: form.gif_only ? 'var(--st-ok)' : 'var(--st-text-3)' }"
-                  @click="form.gif_only = !form.gif_only"
-                >
-                  {{ form.gif_only ? '已开启：仅保留 GIF 动图' : '同时返回静态帧' }}
-                </button>
-              </div>
-              <div class="ka-field-row" style="gap: 8px">
-                <div class="ka-field" style="flex: 1; min-width: 0">
-                  <div class="ka-label"><small style="color: var(--st-text-3)">总帧数 (建议 2-64)</small></div>
-                  <input v-model="form.frame_count" type="number" min="2" max="64" class="ka-input" placeholder="例如 20" />
+            <!-- Collapsible Advanced Options (Format, Quality, Concurrency, Mask, Exact Size, GIF) -->
+            <div class="ka-adv-box">
+              <button
+                type="button"
+                class="ka-adv-toggle"
+                :class="{ open: imageAdvancedOpen }"
+                @click="imageAdvancedOpen = !imageAdvancedOpen"
+              >
+                <div class="ka-adv-toggle-left">
+                  <Icon icon="lucide:sliders-horizontal" width="13" height="13" />
+                  <span>高级选项</span>
+                  <span v-if="imageAdvancedSummary" class="ka-pill">{{ imageAdvancedSummary }}</span>
                 </div>
-                <div class="ka-field" style="flex: 1; min-width: 0">
-                  <div class="ka-label"><small style="color: var(--st-text-3)">单帧间隔 ms (20-2000)</small></div>
-                  <input v-model="form.frame_duration_ms" type="number" min="20" max="2000" step="10" class="ka-input" placeholder="例如 200" />
+                <Icon icon="lucide:chevron-down" width="13.5" height="13.5" class="ka-adv-chevron" :class="{ rotated: imageAdvancedOpen }" />
+              </button>
+
+              <div v-if="imageAdvancedOpen" class="ka-adv-body">
+                <div class="ka-field-row is-compact-selects">
+                  <div class="ka-field">
+                    <div class="ka-label"><span>输出格式</span></div>
+                    <CustomSelect
+                      v-model="form.output_format"
+                      :options="outputFormatOptions"
+                      variant="field"
+                      :searchable="false"
+                      :min-menu-width="148"
+                    />
+                  </div>
+
+                  <div v-if="supportedQualities.length" class="ka-field">
+                    <div class="ka-label"><span>质量档位</span></div>
+                    <CustomSelect
+                      v-model="form.quality"
+                      :options="qualitySelectOptions"
+                      variant="field"
+                      :searchable="false"
+                      :min-menu-width="148"
+                    />
+                  </div>
+                </div>
+
+                <div v-if="form.count > 1" class="ka-field">
+                  <div class="ka-label">
+                    <span>并发策略</span>
+                    <small class="ka-label-hint">
+                      {{ isImageOnPreset ? '内置密钥限 1 并发' : `实际并发 ${resolveConcurrencyChoice(form.model, form.count, concurrencyMode)}` }}
+                    </small>
+                  </div>
+                  <SegmentedTabs
+                    :model-value="isImageOnPreset ? '1' : concurrencyMode"
+                    :options="concurrencyModeOptions"
+                    variant="capsule"
+                    size="sm"
+                    block
+                    aria-label="并发策略"
+                    @update:model-value="!isImageOnPreset && (concurrencyMode = String($event))"
+                  />
+                </div>
+
+                <div v-if="isExactImageModel(form.model)" class="ka-field">
+                  <div class="ka-label">
+                    <span>精确像素尺寸</span>
+                    <small class="ka-label-hint">宽x高</small>
+                  </div>
+                  <input v-model="form.size" class="ka-input" placeholder="例如 1920x1080" />
+                </div>
+
+                <div
+                  v-if="isGptImageModel(form.model) && inputImages.length && !['gif', 'svg'].includes(form.output_format)"
+                  class="ka-field"
+                >
+                  <div class="ka-label">
+                    <span>蒙版局部重绘 (Mask)</span>
+                    <small class="ka-label-hint">透明区域为重绘区</small>
+                  </div>
+                  <input ref="maskFileInput" type="file" accept="image/png,image/webp" hidden @change="onMaskFilePick" />
+                  <div class="ka-ref-grid">
+                    <div v-if="maskPreviewUrl" class="ka-ref-tile">
+                      <img :src="maskPreviewUrl" alt="蒙版" />
+                      <button type="button" class="ka-ref-del" @click="clearMaskImage">
+                        <Icon icon="lucide:x" width="10" height="10" />
+                      </button>
+                    </div>
+                    <button v-else type="button" class="ka-ref-dash" title="上传透明 PNG 蒙版图" @click="maskFileInput?.click()">
+                      <Icon icon="lucide:plus" width="16" height="16" />
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="form.output_format === 'gif'" class="ka-subpanel-fields">
+                  <div class="ka-label">
+                    <span>GIF 动图参数</span>
+                    <button
+                      type="button"
+                      class="ka-link"
+                      :class="{ 'is-active-link': form.gif_only }"
+                      @click="form.gif_only = !form.gif_only"
+                    >
+                      {{ form.gif_only ? '仅保留 GIF 动图' : '同时返回静态帧' }}
+                    </button>
+                  </div>
+                  <div class="ka-field-row is-compact-selects">
+                    <div class="ka-field">
+                      <div class="ka-label"><small class="ka-label-hint">总帧数 (2-64)</small></div>
+                      <input v-model="form.frame_count" type="number" min="2" max="64" class="ka-input" placeholder="例如 20" />
+                    </div>
+                    <div class="ka-field">
+                      <div class="ka-label"><small class="ka-label-hint">单帧间隔 ms</small></div>
+                      <input v-model="form.frame_duration_ms" type="number" min="20" max="2000" step="10" class="ka-input" placeholder="例如 200" />
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1384,7 +1310,7 @@
                     submitting
                       ? '正在提交任务…'
                       : isImageSubmitLocked
-                        ? '预设连接运行中（限 1 并发）'
+                        ? '内置密钥运行中（限 1 并发）'
                         : '立即生成'
                   }}
                 </span>
@@ -1576,15 +1502,6 @@
                           <button
                             type="button"
                             class="ka-dock-btn"
-                            title="送入微画布拼贴、画箭头或涂抹局部重绘蒙版"
-                            @click="openCanvasForAsset({ id: slot.image.id, name: `结果 ${slot.image.index}`, url: slot.image.url })"
-                          >
-                            <Icon icon="lucide:paintbrush" width="13" height="13" />
-                            <span>精修</span>
-                          </button>
-                          <button
-                            type="button"
-                            class="ka-dock-btn"
                             title="将此生成结果设为参考图继续精修"
                             @click="sendAssetToImage({ id: slot.image.id, name: `结果 ${slot.image.index}`, url: slot.image.url, prompt: job.prompt })"
                           >
@@ -1766,10 +1683,6 @@
                           <Icon icon="lucide:wand-sparkles" width="13" height="13" />
                           <span>{{ img.references?.length ? '词+参' : '同款词' }}</span>
                         </button>
-                        <button type="button" class="ka-dock-btn" title="送入微画布拼贴或涂抹局部重绘" @click="openCanvasForAsset(img)">
-                          <Icon icon="lucide:paintbrush" width="13" height="13" />
-                          <span>精修</span>
-                        </button>
                         <button type="button" class="ka-dock-btn" title="将此图设为参考图继续精修" @click="sendAssetToImage(img)">
                           <Icon icon="lucide:image-plus" width="13" height="13" />
                           <span>参考图</span>
@@ -1792,38 +1705,37 @@
           </div>
         </section>
 
-        <!-- ---------- PAGE 3: 视频 (Compact aigate-Style Video Studio + Natural Responsive Flow) ---------- -->
+        <!-- ---------- PAGE 3: 视频 (Compact aigate-Style Video Studio + Mobile Segmented Pane) ---------- -->
         <section
           v-else-if="activeView === 'video'"
           key="video"
           class="ka-workbench"
+          :class="`is-mobile-${mobileStudioPane}`"
         >
+          <div class="ka-mobile-studio-switch">
+            <SegmentedTabs
+              v-model="mobileStudioPane"
+              :options="mobileVideoPaneOptions"
+              variant="capsule"
+              size="sm"
+              block
+              aria-label="视频工作区切换"
+            />
+          </div>
+
           <aside class="ka-control-card" aria-label="视频控制栏">
             <div class="ka-control-scroll">
             <div v-if="!isVideoUpscaleMode" class="ka-field">
-              <div class="ka-label" style="flex-wrap: wrap; gap: 6px">
+              <div class="ka-label">
                 <span>运镜与动作描述</span>
-                <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap">
-                  <button
-                    type="button"
-                    class="ka-link"
-                    style="font-size: 11.5px"
-                    title="输入 @ 或点击此处选择/上传图片、视频或音频引用"
-                    @click="videoMentionEl?.openMenuAtCursor()"
-                  >
-                    @ 引用素材
-                  </button>
-                  <button
-                    v-for="tag in videoPromptRefTags.slice(0, 5)"
-                    :key="tag"
-                    type="button"
-                    class="ka-link"
-                    style="font-size: 11.5px"
-                    @click="insertVideoRefTag(tag)"
-                  >
-                    + {{ tag }}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  class="ka-link"
+                  title="输入 @ 或点击此处选择/上传图片、视频或音频引用"
+                  @click="videoMentionEl?.openMenuAtCursor()"
+                >
+                  @ 引用素材
+                </button>
               </div>
               <PromptMentionPopover
                 ref="videoMentionEl"
@@ -2060,14 +1972,11 @@
             <template v-else>
               <div class="ka-field-row" style="align-items: flex-start; gap: 10px">
                 <div class="ka-field" style="flex: 1; min-width: 0">
-                  <div class="ka-label" style="gap: 6px">
-                    <span style="white-space: nowrap">{{ totalVideoRefImages > 0 ? `参考图 (${totalVideoRefImages}/${maxVideoRefImages})` : '首帧 / 参考图' }}</span>
-                    <div style="display: inline-flex; align-items: center; gap: 8px; white-space: nowrap">
-                      <button type="button" class="ka-link" title="用微画布拼贴首帧或绘制镜头运动方向箭头" @click="openCanvasComposerFromVideo">
-                        画布
-                      </button>
+                  <div class="ka-label">
+                    <span>{{ totalVideoRefImages > 0 ? `参考图 (${totalVideoRefImages}/${maxVideoRefImages})` : '首帧 / 参考图' }}</span>
+                    <div class="ka-inline-actions">
                       <button v-if="allImageAssets.length" type="button" class="ka-link" @click="videoAssetPickerOpen = !videoAssetPickerOpen">
-                        选图
+                        {{ videoAssetPickerOpen ? '收起' : '选图' }}
                       </button>
                       <button type="button" class="ka-link" @click="videoImageUrlOpen = !videoImageUrlOpen">
                         链接
@@ -2227,16 +2136,44 @@
                 <button type="button" class="ka-btn sm" style="height: 30px; flex-shrink: 0" @click="addVideoRefImageUrl">添加</button>
               </div>
 
-              <!-- Reference Videos (Seedance x6, Wan 3.0, MAGI-2) -->
-              <div v-if="currentVideoSpec.supports_reference_videos && !videoLastFramePreview" class="ka-field">
+              <!-- Compact Multimodal Add Pills when Reference Video / Audio are Empty -->
+              <div
+                v-if="!videoLastFramePreview && ((currentVideoSpec.supports_reference_videos && !videoRefPanelOpen && totalVideoRefVideos === 0) || (currentVideoSpec.supports_reference_audios && !videoAudioPanelOpen && totalVideoRefAudios === 0))"
+                class="ka-chip-row"
+              >
+                <button
+                  v-if="currentVideoSpec.supports_reference_videos && !videoRefPanelOpen && totalVideoRefVideos === 0"
+                  type="button"
+                  class="ka-btn sm"
+                  @click="videoRefPanelOpen = true"
+                >
+                  <Icon icon="lucide:video" width="13" height="13" />
+                  <span>+ 参考视频</span>
+                </button>
+                <button
+                  v-if="currentVideoSpec.supports_reference_audios && !videoAudioPanelOpen && totalVideoRefAudios === 0"
+                  type="button"
+                  class="ka-btn sm"
+                  @click="videoAudioPanelOpen = true"
+                >
+                  <Icon icon="lucide:music" width="13" height="13" />
+                  <span>+ 参考音频</span>
+                </button>
+              </div>
+
+              <!-- Reference Videos (Expanded on demand or when populated) -->
+              <div v-if="currentVideoSpec.supports_reference_videos && !videoLastFramePreview && (videoRefPanelOpen || totalVideoRefVideos > 0)" class="ka-field">
                 <div class="ka-label">
                   <span>{{ totalVideoRefVideos > 0 ? `参考视频 (${totalVideoRefVideos}/${maxVideoRefVideos})` : `参考视频 (最多 ${maxVideoRefVideos} 段)` }}</span>
-                  <div style="display: inline-flex; align-items: center; gap: 10px">
+                  <div class="ka-inline-actions">
                     <button v-if="allVideoAssets.length" type="button" class="ka-link" @click="videoVideoAssetPickerOpen = !videoVideoAssetPickerOpen">
                       作品选视频
                     </button>
                     <button type="button" class="ka-link" @click="videoVideoUrlOpen = !videoVideoUrlOpen">
                       视频链接
+                    </button>
+                    <button v-if="totalVideoRefVideos === 0" type="button" class="ka-link" @click="videoRefPanelOpen = false">
+                      收起
                     </button>
                   </div>
                 </div>
@@ -2355,34 +2292,37 @@
                 </div>
               </div>
 
-              <!-- Reference Audios (Seedance x6, Wan 3.0, MAGI-2, MiniMax H3) -->
-              <div v-if="currentVideoSpec.supports_reference_audios && !videoLastFramePreview" class="ka-field">
+              <!-- Reference Audios (Expanded on demand or when populated) -->
+              <div v-if="currentVideoSpec.supports_reference_audios && !videoLastFramePreview && (videoAudioPanelOpen || totalVideoRefAudios > 0)" class="ka-field">
                 <div class="ka-label">
                   <span>{{ totalVideoRefAudios > 0 ? `参考音频 (${totalVideoRefAudios}/${maxVideoRefAudios})` : `参考音频 (最多 ${maxVideoRefAudios} 段)` }}</span>
-                  <button type="button" class="ka-link" @click="videoAudioUrlOpen = !videoAudioUrlOpen">
-                    音频链接
-                  </button>
+                  <div class="ka-inline-actions">
+                    <button type="button" class="ka-link" @click="videoAudioUrlOpen = !videoAudioUrlOpen">
+                      音频链接
+                    </button>
+                    <button v-if="totalVideoRefAudios === 0" type="button" class="ka-link" @click="videoAudioPanelOpen = false">
+                      收起
+                    </button>
+                  </div>
                 </div>
-                <input ref="videoRefAudioInput" type="file" multiple accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/flac,.mp3,.wav,.m4a,.aac,.ogg,.flac" style="display: none" @change="onVideoRefAudioPick" />
-                <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">
+                <input ref="videoRefAudioInput" type="file" multiple accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/flac,.mp3,.wav,.m4a,.aac,.ogg,.flac" hidden @change="onVideoRefAudioPick" />
+                <div class="ka-chip-row">
                   <span
                     v-for="(aud, aIdx) in videoAudioQueue"
                     :key="aud.id"
                     class="ka-pill"
                     :class="{ ok: highlightedAssetKey === aud.id }"
-                    style="display: inline-flex; align-items: center; gap: 5px; max-width: 210px; padding-right: 4px"
                     :title="`第 ${aIdx + 1} 段参考音频：${aud.name}（点击标签插入 ${formatVideoAudioTag(aIdx + 1)}）`"
                   >
                     <button
                       type="button"
                       class="ka-link"
-                      style="font-size: 11px; font-weight: 600"
                       @click="insertVideoRefTag(formatVideoAudioTag(aIdx + 1))"
                     >
                       {{ formatVideoAudioBadge(aIdx + 1) }}
                     </button>
-                    <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ aud.name }}</span>
-                    <button type="button" class="ka-icon-btn" style="width: 16px; height: 16px" @click="removeVideoAudioItem(aud.id)">
+                    <span class="ka-truncate-140">{{ aud.name }}</span>
+                    <button type="button" class="ka-icon-btn ka-xs-icon" @click="removeVideoAudioItem(aud.id)">
                       <Icon icon="lucide:x" width="10" height="10" />
                     </button>
                   </span>
@@ -2390,7 +2330,6 @@
                     v-if="totalVideoRefAudios < maxVideoRefAudios && totalVideoAllRefs < maxTotalVideoRefs"
                     type="button"
                     class="ka-btn sm"
-                    style="height: 28px; font-size: 12px"
                     :title="`上传本地参考音频 (.mp3 / .wav / .m4a，单段上限 30MB，最多 ${maxVideoRefAudios} 段)`"
                     @click="videoRefAudioInput?.click()"
                   >
@@ -2398,108 +2337,25 @@
                     <span>上传音频</span>
                   </button>
                 </div>
-                <div v-if="videoAudioUrlOpen" style="display: flex; gap: 6px">
+                <div v-if="videoAudioUrlOpen" class="ka-inline-input-row">
                   <input
                     v-model="videoAudioUrlDraft"
                     type="url"
                     class="ka-input"
-                    style="height: 30px; font-size: 12px"
                     placeholder="粘贴公网 https://...mp3/.wav 音频链接"
                     @keydown.enter.prevent="addVideoRefAudioUrl"
                   />
-                  <button type="button" class="ka-btn sm" style="height: 30px; flex-shrink: 0" @click="addVideoRefAudioUrl">添加</button>
+                  <button type="button" class="ka-btn sm" @click="addVideoRefAudioUrl">添加</button>
                 </div>
               </div>
-
-              <small
-                v-if="!currentVideoSpec.supports_reference_videos && videoForm.model"
-                style="font-size: 11.5px; color: var(--st-text-3); margin-top: -4px; line-height: 1.4"
-              >
-                当前模型不支持参考视频；切换 Seedance 2.6 / PixVerse V7 / HappyWan / Wan 3.0 / Muse 2.0 可上传参考视频{{ currentVideoSpec.supports_reference_audios ? '' : '与音频' }}。
-              </small>
             </template>
-
-            <div v-if="!isVideoUpscaleMode && currentVideoSpec.supports_audio_toggle" class="ka-field">
-              <div class="ka-label">
-                <span>原生音轨输出</span>
-                <small v-if="videoForm.model.toLowerCase() === 'kling-4.5' && videoForm.resolution === '480p'" style="font-weight: 400; color: var(--st-ok)">
-                  样片完成后支持一键升格 1080P 正片
-                </small>
-              </div>
-              <SegmentedTabs
-                :model-value="videoForm.generate_audio ? 'on' : 'off'"
-                :options="videoAudioToggleOptions"
-                variant="capsule"
-                size="sm"
-                block
-                aria-label="原生音轨开关"
-                @update:model-value="videoForm.generate_audio = $event === 'on'"
-              />
-            </div>
-
-            <div v-if="!isVideoUpscaleMode && currentVideoSpec.supports_mute_voice" class="ka-field">
-              <div class="ka-label"><span>人声配音与音效 (Muse 2.0)</span></div>
-              <SegmentedTabs
-                :model-value="videoForm.mute_voice ? 'mute' : 'full'"
-                :options="museVoiceToggleOptions"
-                variant="capsule"
-                size="sm"
-                block
-                aria-label="Muse 2.0 人声控制"
-                @update:model-value="videoForm.mute_voice = $event === 'mute'"
-              />
-            </div>
-
-            <div v-if="!isVideoUpscaleMode && (videoForm.model.toLowerCase() === 'minimax-h3' || currentVideoSpec.supports_seed)" class="ka-field">
-              <template v-if="videoForm.model.toLowerCase() === 'minimax-h3'">
-                <div class="ka-label"><span>镜头戏剧风格</span></div>
-                <SegmentedTabs
-                  v-model="videoForm.style"
-                  :options="minimaxStyleOptions"
-                  variant="capsule"
-                  size="sm"
-                  block
-                  aria-label="MiniMax H3 风格"
-                />
-              </template>
-              <div v-else class="ka-label"><span>固定随机种子 (可选)</span></div>
-              <div style="display: flex; align-items: center; gap: 6px; margin-top: 2px">
-                <input
-                  v-model="videoForm.seed"
-                  type="number"
-                  min="0"
-                  max="2147483647"
-                  class="ka-input"
-                  style="height: 30px; font-size: 12px"
-                  placeholder="随机种子 Seed (可选，0 - 2147483647)"
-                />
-                <button
-                  type="button"
-                  class="ka-btn sm"
-                  style="height: 30px; flex-shrink: 0"
-                  title="随机生成一个固定种子"
-                  @click="videoForm.seed = String(Math.floor(Math.random() * 2147483647))"
-                >
-                  随机
-                </button>
-                <button
-                  v-if="videoForm.seed !== ''"
-                  type="button"
-                  class="ka-btn sm"
-                  style="height: 30px; flex-shrink: 0"
-                  @click="videoForm.seed = ''"
-                >
-                  清空
-                </button>
-              </div>
-            </div>
 
             <template v-if="!isVideoUpscaleMode">
               <div class="ka-field">
                 <div class="ka-label">
                   <span>画幅比例</span>
-                  <small v-if="currentVideoSpec.requires_auto_ratio_for_last_frame && videoLastFramePreview" style="font-weight: 400; color: var(--st-text-3)">
-                    首尾帧自动贴合首帧比例 (Auto)
+                  <small v-if="currentVideoSpec.requires_auto_ratio_for_last_frame && videoLastFramePreview" class="ka-label-hint">
+                    首尾帧自动贴合首帧比例
                   </small>
                 </div>
                 <div class="ka-ratio-grid is-compact" :class="currentVideoSpec.ratios.length > 4 ? 'cols-3' : 'cols-4'">
@@ -2520,12 +2376,7 @@
               <div class="ka-field">
                 <div class="ka-label">
                   <span>视频清晰度</span>
-                  <small
-                    v-if="videoResolutionCapHint"
-                    style="font-weight: 400; color: var(--st-text-3)"
-                  >
-                    {{ videoResolutionCapHint }}
-                  </small>
+                  <small v-if="videoResolutionCapHint" class="ka-label-hint">{{ videoResolutionCapHint }}</small>
                 </div>
                 <SegmentedTabs
                   v-model="videoForm.resolution"
@@ -2540,18 +2391,16 @@
               <div class="ka-field">
                 <div class="ka-label">
                   <span>{{ videoForm.task_mode === 'extend' ? '续拍新增时长' : '镜头时长' }}</span>
-                  <div style="display: inline-flex; align-items: center; gap: 5px; font-weight: 400; color: var(--st-text-3)">
+                  <label class="ka-unit-capsule" :title="`${currentVideoSpec.min_seconds}-${currentVideoSpec.max_seconds} 秒`">
                     <input
                       v-model.number="videoForm.seconds"
                       type="number"
                       :min="currentVideoSpec.min_seconds"
                       :max="currentVideoSpec.max_seconds"
-                      class="ka-input"
-                      style="width: 54px; height: 24px; padding: 0 6px; font-size: 12px; text-align: center"
                       @change="videoForm.seconds = Math.max(currentVideoSpec.min_seconds, Math.min(currentVideoSpec.max_seconds, Math.round(Number(videoForm.seconds) || currentVideoSpec.default_seconds)))"
                     />
-                    <small>秒 ({{ currentVideoSpec.min_seconds }}-{{ currentVideoSpec.max_seconds }}s)</small>
-                  </div>
+                    <span>秒</span>
+                  </label>
                 </div>
                 <SegmentedTabs
                   :model-value="availableVideoSeconds.includes(Number(videoForm.seconds)) ? Number(videoForm.seconds) : 0"
@@ -2562,6 +2411,91 @@
                   aria-label="镜头时长"
                   @update:model-value="Number($event) > 0 && (videoForm.seconds = Number($event))"
                 />
+              </div>
+
+              <div v-if="hasVideoAdvancedControls" class="ka-adv-box">
+                <button
+                  type="button"
+                  class="ka-adv-toggle"
+                  :class="{ open: videoAdvancedOpen }"
+                  @click="videoAdvancedOpen = !videoAdvancedOpen"
+                >
+                  <div class="ka-adv-toggle-left">
+                    <Icon icon="lucide:sliders-horizontal" width="13" height="13" />
+                    <span>音轨与高级选项</span>
+                    <span v-if="videoAdvancedSummary" class="ka-pill">{{ videoAdvancedSummary }}</span>
+                  </div>
+                  <Icon icon="lucide:chevron-down" width="13.5" height="13.5" class="ka-adv-chevron" :class="{ rotated: videoAdvancedOpen }" />
+                </button>
+
+                <div v-if="videoAdvancedOpen" class="ka-adv-body">
+                  <div v-if="currentVideoSpec.supports_audio_toggle" class="ka-field">
+                    <div class="ka-label"><span>原生音轨输出</span></div>
+                    <SegmentedTabs
+                      :model-value="videoForm.generate_audio ? 'on' : 'off'"
+                      :options="videoAudioToggleOptions"
+                      variant="capsule"
+                      size="sm"
+                      block
+                      aria-label="原生音轨开关"
+                      @update:model-value="videoForm.generate_audio = $event === 'on'"
+                    />
+                  </div>
+
+                  <div v-if="currentVideoSpec.supports_mute_voice" class="ka-field">
+                    <div class="ka-label"><span>人声配音与音效</span></div>
+                    <SegmentedTabs
+                      :model-value="videoForm.mute_voice ? 'mute' : 'full'"
+                      :options="museVoiceToggleOptions"
+                      variant="capsule"
+                      size="sm"
+                      block
+                      aria-label="人声控制"
+                      @update:model-value="videoForm.mute_voice = $event === 'mute'"
+                    />
+                  </div>
+
+                  <div v-if="videoForm.model.toLowerCase() === 'minimax-h3'" class="ka-field">
+                    <div class="ka-label"><span>镜头戏剧风格</span></div>
+                    <SegmentedTabs
+                      v-model="videoForm.style"
+                      :options="minimaxStyleOptions"
+                      variant="capsule"
+                      size="sm"
+                      block
+                      aria-label="MiniMax H3 风格"
+                    />
+                  </div>
+
+                  <div v-if="currentVideoSpec.supports_seed" class="ka-field">
+                    <div class="ka-label"><span>固定随机种子 (Seed)</span></div>
+                    <div class="ka-inline-input-row">
+                      <input
+                        v-model="videoForm.seed"
+                        type="number"
+                        min="0"
+                        max="2147483647"
+                        class="ka-input"
+                        placeholder="随机种子 (可选)"
+                      />
+                      <button
+                        type="button"
+                        class="ka-btn sm"
+                        @click="videoForm.seed = String(Math.floor(Math.random() * 2147483647))"
+                      >
+                        随机
+                      </button>
+                      <button
+                        v-if="videoForm.seed !== ''"
+                        type="button"
+                        class="ka-btn sm"
+                        @click="videoForm.seed = ''"
+                      >
+                        清空
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             </template>
             </div>
@@ -2579,7 +2513,7 @@
                     videoSubmitting
                       ? '正在提交视频任务…'
                       : isVideoSubmitLocked
-                        ? '预设连接运行中（限 1 并发）'
+                        ? '内置密钥运行中（限 1 并发）'
                         : (isVideoUpscaleMode && totalVideoRefVideos !== 1
                             ? '请先选入 1 段待超分视频'
                             : (isVideoEditOrExtend && totalVideoRefVideos < 1
@@ -2808,48 +2742,6 @@
         <!-- ---------- PAGE 4: 提示词集 (Encrypted Server Vault + Chat Skill Billing) ---------- -->
         <section v-else-if="activeView === 'prompts'" key="prompts" class="ka-hub-page">
           <div class="ka-hub-inner">
-            <!-- Server-Side Encrypted Prompt Skill AI Bar -->
-            <div class="ka-prompt-skill-panel">
-              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
-                <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap">
-                  <Icon icon="lucide:lock" width="14" height="14" style="color: var(--st-ok)" />
-                  <strong style="font-size: 13px">云端提示词库 AI 定制引擎 (klong-prompt-pro)</strong>
-                  <span class="ka-pill">对话模型检索改写</span>
-                </div>
-                <div class="ka-picker-scope-bar">
-                  <button type="button" class="ka-scope-pill" :class="{ active: promptSkillMedia === 'image' }" @click="promptSkillMedia = 'image'">生图提示词</button>
-                  <button type="button" class="ka-scope-pill" :class="{ active: promptSkillMedia === 'video' }" @click="promptSkillMedia = 'video'">视频运镜词</button>
-                </div>
-              </div>
-
-              <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                <input
-                  v-model="promptSkillQuery"
-                  type="text"
-                  class="ka-input"
-                  style="flex: 1; min-width: 240px; height: 36px"
-                  placeholder="输入画面想法或镜头创意（例如：3D毛绒盲盒小恐龙三视图 / 仙侠雨夜一镜到底运镜），调用加密词库检索定制…"
-                  @keydown.enter.prevent="runPromptVaultSearch"
-                />
-                <button type="button" class="ka-btn primary" style="height: 36px" :disabled="promptSkillBusy || !promptSkillQuery.trim()" @click="runPromptVaultSearch">
-                  <Icon :icon="promptSkillBusy ? 'lucide:loader-circle' : 'lucide:sparkles'" :class="{ spin: promptSkillBusy }" width="13.5" height="13.5" />
-                  <span>{{ promptSkillBusy ? '云端检索生成中…' : 'AI 检索生成' }}</span>
-                </button>
-              </div>
-
-              <div v-if="promptSkillResult" class="ka-prompt-result-box">
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; flex-wrap: wrap">
-                  <strong style="font-size: 12.5px">{{ promptSkillResult.title || '定制专业提示词' }}</strong>
-                  <div style="display: inline-flex; gap: 6px">
-                    <button type="button" class="ka-btn sm" @click="copyPrompt(promptSkillResult.prompt)">复制</button>
-                    <button v-if="promptSkillMedia === 'video'" type="button" class="ka-btn sm primary" @click="applyCraftedPromptToVideo(promptSkillResult.prompt)">带入生视频</button>
-                    <button v-else type="button" class="ka-btn sm primary" @click="applyCraftedPromptToImage(promptSkillResult)">带入生图</button>
-                  </div>
-                </div>
-                <div>{{ promptSkillResult.prompt }}</div>
-              </div>
-            </div>
-
             <div class="ka-search-row is-prompt-toolbar">
               <div class="ka-search-input-wrap">
                 <Icon icon="lucide:search" width="15" height="15" style="color: var(--st-text-3); flex-shrink: 0" />
@@ -2909,16 +2801,14 @@
                   <div v-else style="padding: 16px; font-size: 12px; color: var(--st-text-2); line-height: 1.55">
                     {{ (item.prompt || item.prompt_teaser || '云端加密提示词，点击调用密钥解锁同款…').slice(0, 120) }}
                   </div>
-                  <div style="padding: 11px 13px; display: flex; align-items: center; justify-content: space-between; gap: 8px">
-                    <strong style="font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ item.title }}</strong>
+                  <div class="ka-prompt-card-foot">
+                    <strong class="ka-prompt-card-title">{{ item.title }}</strong>
                     <button
                       type="button"
-                      class="ka-btn sm"
-                      style="height: 25px; padding: 0 10px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px"
+                      class="ka-btn xs"
                       @click.stop="onPromptCardAction(item)"
                     >
-                      <Icon v-if="!item.prompt" icon="lucide:lock" width="11" height="11" />
-                      <span>{{ item.prompt ? '做同款' : '解锁同款' }}</span>
+                      <span>做同款</span>
                     </button>
                   </div>
                 </article>
@@ -3054,7 +2944,11 @@
       :open="connectionOpen"
       :section="settingsSection"
       :runtime-mode="runtimeMode"
-      :app-version="appVersion"
+      :is-bridged-local="isBridgedLocal"
+      :bridge-url="bridgeUrl"
+      :bridge-url-draft="bridgeUrlDraft"
+      :bridge-token-draft="bridgeTokenDraft"
+      :connecting-bridge="connectingBridge"
       :connections="connections"
       :editing-connection-id="editingConnectionId"
       :editing-connection="editingConnection"
@@ -3067,9 +2961,6 @@
       :storage-busy="storageBusy"
       :request-timeout="requestTimeout"
       :network-retries="networkRetries"
-      :update-status="updateStatus"
-      :update-available="updateAvailable"
-      :updating-system="updatingSystem"
       :format-bytes-fn="formatBytes"
       :agent-setup-tab="agentSetupTab"
       :agent-setup-tab-options="agentSetupTabOptions"
@@ -3098,8 +2989,6 @@
       @clear-browser="clearBrowserWorkspace"
       @update:request-timeout="setRequestTimeout($event)"
       @update:network-retries="setNetworkRetries($event)"
-      @check-updates="checkForUpdates(true)"
-      @run-update="runOneClickUpdate"
       @switch-agent-tab="onSwitchAgentSetupTab($event)"
       @copy-ai-prompt="copyAiSetupPrompt"
       @pick-agent-engine="onPickAgentEngine($event); closeConnection()"
@@ -3107,246 +2996,56 @@
       @refresh-all-cli="refreshAllCliRuntimes"
       @save-detect-cli="saveAndDetectCliEngine"
       @install-cli="installAndConnectCliEngine"
+      @update:bridge-url-draft="bridgeUrlDraft = $event"
+      @update:bridge-token-draft="bridgeTokenDraft = $event"
+      @connect-bridge="connectLocalBridge"
+      @disconnect-bridge="disconnectLocalBridge"
     />
 
-    <CanvasComposerModal
-      :open="canvasComposerOpen"
-      :assets="allMediaAssets"
-      :initial-assets="canvasInitialAssets"
-      :initial-ratio="canvasInitialRatio"
-      @close="canvasComposerOpen = false"
-      @apply-image="onCanvasApplyToImage"
-      @apply-video="onCanvasApplyToVideo"
-      @save-gallery="onCanvasSaveGallery"
+    <UpdateModal
+      :open="updaterOpen"
+      :app-version="appVersion"
+      :latest-version="updateStatus.latestVersion"
+      :checking="updateStatus.checking"
+      :update-available="updateAvailable"
+      :updating="updatingSystem"
+      :runtime-mode="runtimeMode"
+      :is-bridged-local="isBridgedLocal"
+      @close="updaterOpen = false"
+      @check="checkForUpdates(true)"
+      @run-update="runOneClickUpdate"
     />
 
-    <!-- Lightbox Media Viewer -->
-    <Transition name="ka-dialog">
-      <div v-if="selectedImage" class="ka-backdrop" @mousedown.self="closeImageViewer">
-        <section class="ka-lightbox" role="dialog" aria-modal="true" aria-label="检视作品">
-          <div class="ka-lightbox-stage">
-            <video v-if="selectedImage.media_type === 'video'" :src="selectedImage.url" controls autoplay loop></video>
-            <template v-else>
-              <img :src="selectedImage.url" :alt="selectedImage.name" referrerpolicy="no-referrer" />
-              <button
-                v-if="selectedImage.url"
-                type="button"
-                class="ka-lightbox-copy-float"
-                :class="{ 'is-copied': isImageCopied(selectedImage.id || selectedImage.url) }"
-                title="一键复制高清原图到剪贴板 (Ctrl/Cmd + C)"
-                :disabled="isImageCopying(selectedImage.id || selectedImage.url)"
-                @click.stop="copyMediaImage(selectedImage.url, selectedImage.id || selectedImage.url)"
-              >
-                <Icon
-                  :icon="isImageCopying(selectedImage.id || selectedImage.url) ? 'lucide:loader-circle' : (isImageCopied(selectedImage.id || selectedImage.url) ? 'lucide:check' : 'lucide:copy')"
-                  :class="{ spin: isImageCopying(selectedImage.id || selectedImage.url) }"
-                  width="13.5"
-                  height="13.5"
-                />
-                <span>{{ isImageCopying(selectedImage.id || selectedImage.url) ? '复制中…' : (isImageCopied(selectedImage.id || selectedImage.url) ? '已复制图片' : '复制图片') }}</span>
-              </button>
-            </template>
-          </div>
+    <MediaLightboxModal
+      :item="selectedImage"
+      :source="imageViewerSource"
+      :dimensions="selectedImage ? pixelDimensions(selectedImage) : ''"
+      :formatted-bytes="selectedImage?.bytes ? formatBytes(selectedImage.bytes) : ''"
+      :prompt-view="selectedPromptView"
+      :is-copying="Boolean(selectedImage && isImageCopying(selectedImage.id || selectedImage.url))"
+      :is-copied="Boolean(selectedImage && isImageCopied(selectedImage.id || selectedImage.url))"
+      :can-append-image-ref="inputImages.length > 0 && inputImages.length < MAX_INPUT_IMAGES"
+      :download-href="viewerDownloadUrl"
+      @close="closeImageViewer"
+      @copy-image="selectedImage && copyMediaImage(selectedImage.url, selectedImage.id || selectedImage.url)"
+      @copy-prompt="copyPrompt($event)"
+      @fill-prompt="fillOnlyPromptFromViewer"
+      @reuse-recipe="selectedImage && reuseArtworkRecipe(selectedImage, true)"
+      @append-ref="sendAssetToImage($event, { append: true, syncPrompt: false })"
+      @use-as-image-ref="selectedImage && sendAssetToImage(selectedImage, { append: false, syncPrompt: true })"
+      @append-as-image-ref="selectedImage && sendAssetToImage(selectedImage, { append: true, syncPrompt: false })"
+      @send-to-video="selectedImage && sendAssetToVideo(selectedImage)"
+      @apply-prompt-card="applyPromptFromViewer"
+      @video-action="selectedImage && sendVideoAssetToWorkbench(selectedImage, $event)"
+      @reuse-video-prompt="selectedImage && (reuseVideoAssetPrompt(selectedImage), closeImageViewer(), void switchView('video'))"
+      @download="selectedImage && downloadMediaFile(selectedImage.url, selectedImage.name)"
+      @delete="selectedImage && runGalleryAction('delete', selectedImage.id)"
+    />
 
-          <aside class="ka-lightbox-aside">
-            <div class="ka-lightbox-head">
-              <strong>{{ selectedImage.name }}</strong>
-              <button type="button" class="ka-icon-btn" style="width: 28px; height: 28px; flex-shrink: 0" @click="closeImageViewer"><Icon icon="lucide:x" width="15" height="15" /></button>
-            </div>
-
-            <div v-if="selectedImage.model || pixelDimensions(selectedImage) || selectedImage.bytes" class="ka-lightbox-meta">
-              <span v-if="selectedImage.model" class="ka-pill">{{ selectedImage.model }}</span>
-              <span v-if="pixelDimensions(selectedImage)" class="ka-pill">{{ pixelDimensions(selectedImage) }}</span>
-              <span v-if="selectedImage.bytes" class="ka-pill">{{ formatBytes(selectedImage.bytes) }}</span>
-            </div>
-
-            <div v-if="selectedImage.prompt" class="ka-lightbox-prompt-field">
-              <div class="ka-label">
-                <span>提示词</span>
-                <div style="display: inline-flex; align-items: center; gap: 10px">
-                  <button
-                    v-if="selectedImage.media_type !== 'video'"
-                    type="button"
-                    class="ka-link"
-                    @click="fillOnlyPromptFromViewer"
-                  >
-                    填入工作台
-                  </button>
-                  <button type="button" class="ka-link" @click="copyPrompt(selectedImage.prompt)">复制</button>
-                </div>
-              </div>
-              <div
-                class="ka-lightbox-prompt-box"
-                :class="{ 'is-code': selectedPromptView.isStructured }"
-                v-html="selectedPromptView.html"
-              ></div>
-            </div>
-
-            <div v-else-if="imageViewerSource === 'prompt'" class="ka-field">
-              <div class="ka-label">
-                <span>云端加密提示词</span>
-                <span class="ka-pill">通过当前密钥解锁</span>
-              </div>
-              <div style="padding: 11px 12px; border-radius: 10px; background: var(--st-inset); border: 1px solid var(--st-border); font-size: 12px; color: var(--st-text-2); line-height: 1.55">
-                {{ (selectedImage as any).prompt_teaser || '该灵感卡片的完整提示词加密托管于服务端，点击下方按钮即可通过当前 API 密钥解锁或按你的想法定制同款提示词。' }}
-              </div>
-            </div>
-
-            <div v-if="imageViewerSource === 'prompt'" class="ka-field">
-              <div class="ka-label">
-                <span>AI 同款主体/细节改写（选填）</span>
-              </div>
-              <input
-                v-model="promptViewerTwist"
-                type="text"
-                class="ka-input"
-                placeholder="留空直接解锁原卡提示词；或输入如：把主角换成戴眼镜的小恐龙…"
-                @keydown.enter.prevent="unlockOrAdaptViewerPrompt"
-              />
-            </div>
-
-            <div v-if="selectedImage.references?.length" class="ka-field">
-              <div class="ka-label">
-                <span>原始参考图 ({{ selectedImage.references.length }})</span>
-                <button type="button" class="ka-link" @click="reuseArtworkRecipe(selectedImage, true)">一键复用词+参考图</button>
-              </div>
-              <div class="ka-ref-grid">
-                <div
-                  v-for="refItem in selectedImage.references"
-                  :key="refItem.id"
-                  class="ka-ref-tile"
-                  style="width: 52px; height: 52px; cursor: pointer"
-                  :title="`点击单独追加「${refItem.name}」为参考图`"
-                  @click="sendAssetToImage({ id: refItem.id, name: refItem.name, url: refItem.url }, { append: true, syncPrompt: false })"
-                >
-                  <img :src="refItem.url" :alt="refItem.name" />
-                </div>
-              </div>
-            </div>
-
-            <div class="ka-lightbox-foot">
-              <template v-if="selectedImage.media_type !== 'video'">
-                <template v-if="imageViewerSource === 'gallery'">
-                  <button
-                    v-if="selectedImage.references?.length || selectedImage.prompt"
-                    type="button"
-                    class="ka-btn primary"
-                    @click="reuseArtworkRecipe(selectedImage, true)"
-                  >
-                    <Icon icon="lucide:wand-sparkles" width="14" height="14" />
-                    <span>{{ selectedImage.references?.length ? `复用提示词 + 原参考图 (${selectedImage.references.length})` : '复用提示词与参数' }}</span>
-                  </button>
-                  <div class="ka-lightbox-actions-grid">
-                    <button type="button" class="ka-btn" @click="sendAssetToImage(selectedImage, { append: false, syncPrompt: true })">
-                      <Icon icon="lucide:image-plus" width="14" height="14" />设为参考图
-                    </button>
-                    <button
-                      v-if="inputImages.length > 0 && inputImages.length < MAX_INPUT_IMAGES"
-                      type="button"
-                      class="ka-btn"
-                      @click="sendAssetToImage(selectedImage, { append: true, syncPrompt: false })"
-                    >
-                      <Icon icon="lucide:plus" width="14" height="14" />追加参考
-                    </button>
-                    <button type="button" class="ka-btn" @click="sendAssetToVideo(selectedImage)">
-                      <Icon icon="lucide:clapperboard" width="14" height="14" />首帧转视频
-                    </button>
-                    <button type="button" class="ka-btn" @click="openCanvasForAsset(selectedImage); closeImageViewer()">
-                      <Icon icon="lucide:paintbrush" width="14" height="14" />画布精修
-                    </button>
-                  </div>
-                </template>
-                <template v-else>
-                  <button
-                    v-if="!selectedImage.prompt || promptViewerTwist.trim()"
-                    type="button"
-                    class="ka-btn primary"
-                    :disabled="promptUnlockBusy"
-                    @click="unlockOrAdaptViewerPrompt"
-                  >
-                    <Icon :icon="promptUnlockBusy ? 'lucide:loader-circle' : 'lucide:lock'" :class="{ spin: promptUnlockBusy }" width="14" height="14" />
-                    <span>{{ promptUnlockBusy ? '正在调用密钥解锁生成…' : (promptViewerTwist.trim() ? '调用密钥 AI 改写同款提示词' : '调用密钥解锁完整提示词') }}</span>
-                  </button>
-                  <button
-                    v-if="selectedImage.prompt"
-                    type="button"
-                    class="ka-btn"
-                    :class="{ primary: !promptViewerTwist.trim() }"
-                    @click="applyPromptFromViewer()"
-                  >
-                    <Icon icon="lucide:sparkles" width="14" height="14" />带入提示词与参考图做同款
-                  </button>
-                </template>
-              </template>
-              <template v-else-if="imageViewerSource === 'gallery'">
-                <button type="button" class="ka-btn primary" @click="sendVideoAssetToWorkbench(selectedImage, 'extend')">
-                  <Icon icon="lucide:fast-forward" width="14" height="14" />
-                  <span>续拍延长此视频 (Seedance)</span>
-                </button>
-                <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                  <button type="button" class="ka-btn" style="flex: 1" @click="sendVideoAssetToWorkbench(selectedImage, 'edit')">
-                    <Icon icon="lucide:film" width="14" height="14" />视频编辑
-                  </button>
-                  <button type="button" class="ka-btn" style="flex: 1" @click="sendVideoAssetToWorkbench(selectedImage, 'generate')">
-                    <Icon icon="lucide:video" width="14" height="14" />设为参考视频
-                  </button>
-                  <button v-if="selectedImage.prompt" type="button" class="ka-btn" style="flex: 1" @click="reuseVideoAssetPrompt(selectedImage); closeImageViewer(); void switchView('video')">
-                    <Icon icon="lucide:sparkles" width="14" height="14" />复用提示词
-                  </button>
-                </div>
-              </template>
-              <div v-if="imageViewerSource === 'gallery' || (selectedImage.media_type !== 'video' && selectedImage.url)" style="display: flex; gap: 8px">
-                <button
-                  v-if="selectedImage.media_type !== 'video' && selectedImage.url"
-                  type="button"
-                  class="ka-btn"
-                  :class="{ primary: isImageCopied(selectedImage.id || selectedImage.url) || (imageViewerSource === 'gallery' && !selectedImage.prompt && !selectedImage.references?.length) }"
-                  style="flex: 1"
-                  title="复制高清原图到剪贴板 (Ctrl/Cmd + C)"
-                  :disabled="isImageCopying(selectedImage.id || selectedImage.url)"
-                  @click="copyMediaImage(selectedImage.url, selectedImage.id || selectedImage.url)"
-                >
-                  <Icon
-                    :icon="isImageCopying(selectedImage.id || selectedImage.url) ? 'lucide:loader-circle' : (isImageCopied(selectedImage.id || selectedImage.url) ? 'lucide:check' : 'lucide:copy')"
-                    :class="{ spin: isImageCopying(selectedImage.id || selectedImage.url) }"
-                    width="14"
-                    height="14"
-                  />{{ isImageCopying(selectedImage.id || selectedImage.url) ? '复制中…' : (isImageCopied(selectedImage.id || selectedImage.url) ? '已复制图片' : '复制图片') }}
-                </button>
-                <a
-                  v-if="selectedImage.url"
-                  :href="viewerDownloadUrl"
-                  :download="selectedImage.name"
-                  class="ka-btn"
-                  :class="{ primary: selectedImage.media_type === 'video' && !selectedImage.prompt && !selectedImage.references?.length }"
-                  style="flex: 1"
-                  @click.prevent.stop="downloadMediaFile(selectedImage.url, selectedImage.name)"
-                >
-                  <Icon icon="lucide:download" width="14" height="14" />下载原文件
-                </a>
-                <button v-if="imageViewerSource === 'gallery'" type="button" class="ka-btn danger" title="删除作品" @click="runGalleryAction('delete', selectedImage.id)">
-                  <Icon icon="lucide:trash-2" width="14" height="14" />删除
-                </button>
-              </div>
-            </div>
-          </aside>
-        </section>
-      </div>
-    </Transition>
-
-    <!-- Confirmation Dialog -->
-    <Transition name="ka-dialog">
-      <div v-if="confirmation" class="ka-backdrop" @mousedown.self="resolveConfirmation(false)">
-        <section class="ka-modal" style="width: min(400px, 92vw); height: auto; padding: 22px; gap: 14px" role="alertdialog" aria-modal="true">
-          <strong style="font-size: 15px">{{ confirmation.title }}</strong>
-          <p style="margin: 0; font-size: 13px; color: var(--st-text-2); line-height: 1.6">{{ confirmation.message }}</p>
-          <div style="display: flex; justify-content: flex-end; gap: 8px">
-            <button type="button" class="ka-btn" @click="resolveConfirmation(false)">{{ confirmation.cancelLabel }}</button>
-            <button type="button" class="ka-btn" :class="confirmation.tone === 'danger' ? 'danger' : 'primary'" @click="resolveConfirmation(true)">{{ confirmation.confirmLabel }}</button>
-          </div>
-        </section>
-      </div>
-    </Transition>
+    <ConfirmDialog
+      :confirmation="confirmation"
+      @resolve="resolveConfirmation($event)"
+    />
 
     <!-- Unified Sonner-Style Toaster -->
     <TransitionGroup name="ka-toast" tag="div" class="ka-toaster" aria-live="polite">
@@ -3375,12 +3074,15 @@ import { Icon } from '@iconify/vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import packageInfo from '../package.json'
 import AgentInspector, { type InspectorEntry } from './components/AgentInspector.vue'
-import CanvasComposerModal from './components/CanvasComposerModal.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import CustomSelect, { type SelectOption } from './components/CustomSelect.vue'
+import MediaLightboxModal from './components/MediaLightboxModal.vue'
 import PromptMentionPopover, { type MentionAssetItem } from './components/PromptMentionPopover.vue'
 import SegmentedTabs, { type TabOption } from './components/SegmentedTabs.vue'
 import SettingsModal from './components/SettingsModal.vue'
 import StageHistoryPopover, { type HistoryRecordItem } from './components/StageHistoryPopover.vue'
+import TopNavbar from './components/TopNavbar.vue'
+import UpdateModal from './components/UpdateModal.vue'
 import {
   getCatalogModel,
   imageModelProtocol,
@@ -3407,10 +3109,13 @@ import {
   type ImageResolution,
 } from './imageSizes'
 import {
+  clearSavedLocalBridge,
   createStudioRuntime,
   deriveSmartJobTitle,
+  getSavedLocalBridge,
   registerEphemeralMediaBlob,
   releaseEphemeralMediaRefs,
+  verifyAndSaveLocalBridge,
   type AgentStreamEvent,
   type RuntimeMode,
   type StudioRuntime,
@@ -3503,7 +3208,7 @@ type ConnectionProfile = {
   is_preset?: boolean
 }
 
-type SettingsTab = 'connections' | 'storage' | 'agents' | 'updates'
+type SettingsTab = 'connections' | 'storage' | 'agents'
 type WorkspaceView = 'agent' | 'create' | 'video' | 'prompts' | 'gallery'
 type ColorTheme = 'light' | 'dark'
 type ReferenceImage = { id: string; file: File; previewUrl: string; name?: string }
@@ -3533,6 +3238,17 @@ const approvalStorageKey = 'klong-studio-agent-approval-v1'
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="klong-token"]')?.content || ''
 const runtimeMode = ref<RuntimeMode>('local')
+const isBridgedLocal = ref(false)
+const bridgeUrl = ref('')
+const savedInitBridge = getSavedLocalBridge()
+const bridgeUrlDraft = ref(savedInitBridge?.url || 'http://127.0.0.1:8765')
+const bridgeTokenDraft = ref(savedInitBridge?.token || '')
+const connectingBridge = ref(false)
+const updaterOpen = ref(false)
+const imageAdvancedOpen = ref(false)
+const videoAdvancedOpen = ref(false)
+const videoRefPanelOpen = ref(false)
+const videoAudioPanelOpen = ref(false)
 let studioRuntime: StudioRuntime | null = null
 let runtimePromise: Promise<StudioRuntime> | null = null
 
@@ -3645,11 +3361,6 @@ const outputFormatOptions = computed<SelectOption[]>(() => {
   }
   return base
 })
-const deliverySelectOptions: SelectOption[] = [
-  { value: 'auto', label: '自动' },
-  { value: 'url', label: 'URL 直链' },
-  { value: 'b64', label: 'Base64' },
-]
 const gallerySortOptions: SelectOption[] = [
   { value: 'created_desc', label: '最新创建' },
   { value: 'created_asc', label: '最早创建' },
@@ -3915,20 +3626,62 @@ const syncedCounts = computed(() => ({
   chat: testedChatModels.value.length || editingConnection.value?.chat_models?.length || 0,
 }))
 
-// Unified Local Media Library, Starred Scope, Built-in Micro-Canvas & Prompt Skill State
+// Unified Local Media Library & Starred Scope State
 const allMediaAssets = ref<GalleryItem[]>([])
 const refPickerScope = ref<'starred' | 'all'>('all')
 
-const canvasComposerOpen = ref(false)
-const canvasInitialAssets = ref<Array<{ url: string; name?: string }>>([])
-const canvasInitialRatio = ref('1:1')
+const mobileImagePaneOptions = computed<TabOption<'controls' | 'stage'>[]>(() => {
+  const runningCnt = runningImageJobs.value.length
+  const totalCnt = boardImageAssets.value.length
+  return [
+    { value: 'controls', label: '创作参数', icon: 'lucide:sliders-horizontal' },
+    {
+      value: 'stage',
+      label: runningCnt > 0 ? `作品舞台 (生成中 ${runningCnt})` : '作品舞台',
+      icon: 'lucide:image',
+      ...(totalCnt > 0 && runningCnt === 0 ? { badge: totalCnt } : {}),
+      dot: runningCnt > 0,
+    },
+  ]
+})
 
-const promptSkillQuery = ref('')
-const promptSkillMedia = ref<'image' | 'video'>('image')
-const promptSkillBusy = ref(false)
-const promptSkillResult = ref<Record<string, any> | null>(null)
-const promptViewerTwist = ref('')
-const promptUnlockBusy = ref(false)
+const mobileVideoPaneOptions = computed<TabOption<'controls' | 'stage'>[]>(() => {
+  const runningCnt = runningVideoJobs.value.length
+  const totalCnt = boardVideoAssets.value.length
+  return [
+    { value: 'controls', label: '创作参数', icon: 'lucide:sliders-horizontal' },
+    {
+      value: 'stage',
+      label: runningCnt > 0 ? `放映舞台 (渲染中 ${runningCnt})` : '放映舞台',
+      icon: 'lucide:clapperboard',
+      ...(totalCnt > 0 && runningCnt === 0 ? { badge: totalCnt } : {}),
+      dot: runningCnt > 0,
+    },
+  ]
+})
+
+const imageAdvancedSummary = computed(() => {
+  const tags: string[] = []
+  if (form.output_format && form.output_format !== 'auto') tags.push(String(form.output_format).toUpperCase())
+  if (form.quality && form.quality !== 'auto') tags.push(String(form.quality))
+  if (maskPreviewUrl.value) tags.push('Mask')
+  return tags.join(' / ')
+})
+
+const hasVideoAdvancedControls = computed(() => (
+  Boolean(currentVideoSpec.value.supports_audio_toggle)
+  || Boolean(currentVideoSpec.value.supports_mute_voice)
+  || videoForm.model.toLowerCase() === 'minimax-h3'
+  || Boolean(currentVideoSpec.value.supports_seed)
+))
+
+const videoAdvancedSummary = computed(() => {
+  const tags: string[] = []
+  if (currentVideoSpec.value.supports_audio_toggle && !videoForm.generate_audio) tags.push('静音')
+  if (currentVideoSpec.value.supports_mute_voice && videoForm.mute_voice) tags.push('禁人声')
+  if (videoForm.seed !== '') tags.push(`Seed ${videoForm.seed}`)
+  return tags.join(' / ')
+})
 
 const imageHistoryItems = computed(() => (
   jobHistory.value.filter((item) => item.media_type !== 'video')
@@ -4405,7 +4158,7 @@ function syncVisualViewport() {
   const prevKbd = isMobileKeyboardOpen.value
   isMobileKeyboardOpen.value = kbdActive
 
-  if (w <= 820 && activeView.value === 'agent' && !connectionOpen.value && !canvasComposerOpen.value && !selectedImage.value) {
+  if (w <= 820 && activeView.value === 'agent' && !connectionOpen.value && !updaterOpen.value && !selectedImage.value) {
     if (window.scrollY > 0) {
       window.scrollTo(0, 0)
     }
@@ -6173,7 +5926,51 @@ async function getRuntime() {
   runtimePromise ||= createStudioRuntime(token)
   studioRuntime = await runtimePromise
   runtimeMode.value = studioRuntime.mode
+  isBridgedLocal.value = Boolean(studioRuntime.bridged)
+  bridgeUrl.value = studioRuntime.bridgeUrl || ''
   return studioRuntime
+}
+
+async function reloadActiveRuntime() {
+  stopAgentStreamClient()
+  studioRuntime?.dispose()
+  studioRuntime = null
+  runtimePromise = null
+  await getRuntime()
+  await Promise.all([loadSettings(), loadStorage(), loadCatalog(), refreshAllCliRuntimes()])
+  await Promise.all([loadJobHistory(true), loadAgentSessions(), loadBoardAssets()])
+}
+
+async function connectLocalBridge() {
+  if (connectingBridge.value) return
+  try {
+    connectingBridge.value = true
+    const verified = await verifyAndSaveLocalBridge(bridgeUrlDraft.value, bridgeTokenDraft.value)
+    bridgeUrlDraft.value = verified.url
+    await reloadActiveRuntime()
+    showToast('success', `已连接本机 Agent 服务 (${verified.url})`)
+  } catch (error: any) {
+    showToast('error', error?.message || '连接本机失败')
+  } finally {
+    connectingBridge.value = false
+  }
+}
+
+async function disconnectLocalBridge() {
+  clearSavedLocalBridge()
+  bridgeTokenDraft.value = ''
+  if (agentEngine.value !== 'api') {
+    agentEngine.value = 'api'
+  }
+  await reloadActiveRuntime()
+  showToast('info', '已断开本机桥接，恢复浏览器隔离模式')
+}
+
+function openUpdaterModal() {
+  updaterOpen.value = true
+  if (!updateStatus.checked && !updateStatus.checking) {
+    void checkForUpdates(false)
+  }
 }
 
 async function api(path: string, options: RequestInit = {}) {
@@ -6314,84 +6111,6 @@ async function toggleStarAsset(asset: Record<string, any>) {
   }
 }
 
-function openCanvasComposerFromImage() {
-  canvasInitialAssets.value = inputImages.value.map((img) => ({ url: img.previewUrl, name: img.name }))
-  canvasInitialRatio.value = activeImageRatio.value !== 'auto' ? activeImageRatio.value : '1:1'
-  canvasComposerOpen.value = true
-}
-
-function openCanvasComposerFromVideo() {
-  canvasInitialAssets.value = videoImageQueue.value
-    .filter((item) => Boolean(item.previewUrl))
-    .map((item) => ({ url: item.previewUrl, name: item.name }))
-  canvasInitialRatio.value = videoForm.aspect_ratio || '16:9'
-  canvasComposerOpen.value = true
-}
-
-function openCanvasForAsset(asset: Record<string, any>) {
-  if (!asset?.url) return
-  canvasInitialAssets.value = [{ url: String(asset.url), name: String(asset.name || '作品') }]
-  canvasInitialRatio.value = String(asset.submitted_aspect_ratio || asset.aspect_ratio || (activeImageRatio.value !== 'auto' ? activeImageRatio.value : '1:1'))
-  canvasComposerOpen.value = true
-}
-
-async function onCanvasApplyToImage(payload: { baseFile: File; maskFile: File | null; aspectRatio: string }) {
-  clearInputImages()
-  addInputFiles([payload.baseFile])
-  if (payload.maskFile) {
-    maskFile.value = payload.maskFile
-    maskPreviewUrl.value = URL.createObjectURL(payload.maskFile)
-    if (!isGptImageModel(form.model)) {
-      const gptOpt = imageModelSelectOptions.value.find((o) => isGptImageModel(o.label))
-      if (gptOpt) {
-        form.connection_id = gptOpt.groupId || form.connection_id
-        form.model = gptOpt.label
-        normalizeModel()
-      }
-    }
-  }
-  if (IMAGE_RATIOS.includes(payload.aspectRatio as ImageRatio)) {
-    applyQuickRatio(payload.aspectRatio as ImageRatio)
-  }
-  canvasComposerOpen.value = false
-  mobileStudioPane.value = 'controls'
-  if (activeView.value !== 'create') await switchView('create')
-  showToast('success', payload.maskFile ? '已带入构图底图与局部重绘透明蒙版' : '已将画布构图带入生图参考')
-}
-
-async function onCanvasApplyToVideo(payload: { baseFile: File; aspectRatio: string }) {
-  clearVideoImageQueue()
-  videoImageQueue.value = [{
-    id: `canvas-${Date.now()}`,
-    sourceKind: 'local',
-    name: payload.baseFile.name,
-    file: payload.baseFile,
-    previewUrl: URL.createObjectURL(payload.baseFile),
-    revokeOnRemove: true,
-  }]
-  if (currentVideoSpec.value.ratios.includes(payload.aspectRatio)) {
-    videoForm.aspect_ratio = payload.aspectRatio
-  }
-  canvasComposerOpen.value = false
-  mobileStudioPane.value = 'controls'
-  if (activeView.value !== 'video') await switchView('video')
-  showToast('success', '已将画布构图设为视频首帧 (@图1)')
-}
-
-async function onCanvasSaveGallery(payload: { dataUrl: string; name: string }) {
-  try {
-    await api('/api/gallery/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data_url: payload.dataUrl, name: payload.name, project_id: 'default' }),
-    })
-    await Promise.all([loadBoardAssets(), loadStorage()])
-    showToast('success', '已存入作品库')
-  } catch (error: any) {
-    showToast('error', error.message)
-  }
-}
-
 async function loadBoardAssets() {
   try {
     const globalPage = await api('/api/gallery?offset=0&limit=72&sort=created_desc&media_type=all&project_id=all')
@@ -6406,7 +6125,6 @@ function openSettings(tab: SettingsTab = 'connections') {
   settingsSection.value = tab
   if (settingsStatus.active_connection_id) selectConnectionEditor(settingsStatus.active_connection_id)
   else startNewConnection()
-  if (tab === 'updates' && !updateStatus.checked && !updateStatus.checking) void checkForUpdates(false)
   connectionOpen.value = true
 }
 
@@ -9253,89 +8971,6 @@ function onPromptCardAction(item: Prompt) {
   }
 }
 
-async function runPromptVaultSearch() {
-  const q = promptSkillQuery.value.trim()
-  if (!q || promptSkillBusy.value) return
-  if (!hasAnyReadyKey.value) {
-    openSettings('connections')
-    showToast('warning', '请先配置 API 密钥后再调用云端加密词库')
-    return
-  }
-  try {
-    promptSkillBusy.value = true
-    const res = await api('/api/library/unlock', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query: q,
-        media_type: promptSkillMedia.value,
-        ...(agentConnectionId.value ? { connection_id: agentConnectionId.value } : {}),
-      }),
-    })
-    promptSkillResult.value = res
-    showToast('success', `已通过 ${res.model_used || 'klong-prompt-pro'} 生成专业提示词`)
-  } catch (error: any) {
-    showToast('error', error.message)
-  } finally {
-    promptSkillBusy.value = false
-  }
-}
-
-function applyCraftedPromptToImage(res: Record<string, any>) {
-  if (!res?.prompt) return
-  form.prompt = String(res.prompt)
-  if (res.aspect_ratio && IMAGE_RATIOS.includes(res.aspect_ratio as ImageRatio)) {
-    applyQuickRatio(res.aspect_ratio as ImageRatio)
-  }
-  mobileStudioPane.value = 'controls'
-  void switchView('create')
-}
-
-function applyCraftedPromptToVideo(promptText: string) {
-  if (!promptText) return
-  videoForm.prompt = String(promptText)
-  mobileStudioPane.value = 'controls'
-  void switchView('video')
-}
-
-async function unlockOrAdaptViewerPrompt() {
-  const current = selectedImage.value
-  if (!current || promptUnlockBusy.value) return
-  if (!hasAnyReadyKey.value) {
-    openSettings('connections')
-    showToast('warning', '请先配置 API 密钥后再解锁加密提示词')
-    return
-  }
-  try {
-    promptUnlockBusy.value = true
-    const res = await api('/api/library/unlock', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        item_id: current.id,
-        custom_twist: promptViewerTwist.value.trim(),
-        media_type: 'image',
-        ...(agentConnectionId.value ? { connection_id: agentConnectionId.value } : {}),
-      }),
-    })
-    current.prompt = res.prompt
-    current.locked = false
-    if (!promptViewerTwist.value.trim()) {
-      const card = prompts.value.find((p) => p.id === current.id)
-      if (card) {
-        card.prompt = res.prompt
-        card.locked = false
-      }
-    }
-    promptViewerTwist.value = ''
-    showToast('success', res.cached ? '已从本地解锁缓存恢复（免重复扣费）' : '已调用密钥解锁完整提示词')
-  } catch (error: any) {
-    showToast('error', error.message)
-  } finally {
-    promptUnlockBusy.value = false
-  }
-}
-
 async function applyPromptFromViewer() {
   const current = selectedImage.value
   if (!current?.prompt) return
@@ -9350,7 +8985,6 @@ async function applyPromptFromViewer() {
 
 function openPromptDetail(item: Prompt) {
   const url = preview(item)
-  promptViewerTwist.value = ''
   imageViewerSource.value = 'prompt'
   selectedImage.value = {
     id: item.id,
@@ -9360,8 +8994,6 @@ function openPromptDetail(item: Prompt) {
     created_at: '',
     url: url || '',
     prompt: item.prompt || '',
-    prompt_teaser: item.prompt_teaser || '',
-    locked: !item.prompt,
     model: item.image_model,
   }
 }
@@ -9639,7 +9271,7 @@ function onKeydown(event: KeyboardEvent) {
     && selectedImage.value.media_type !== 'video'
     && selectedImage.value.url
     && !confirmation.value
-    && !canvasComposerOpen.value
+    && !updaterOpen.value
     && !connectionOpen.value
     && (event.metaKey || event.ctrlKey)
     && !event.shiftKey
@@ -9658,7 +9290,7 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   if (retryModelMenuMsgId.value) { retryModelMenuMsgId.value = ''; return }
   if (confirmation.value) resolveConfirmation(false)
-  else if (canvasComposerOpen.value) canvasComposerOpen.value = false
+  else if (updaterOpen.value) updaterOpen.value = false
   else if (connectionOpen.value) closeConnection()
   else if (selectedImage.value) closeImageViewer()
 }

@@ -3619,9 +3619,38 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "").split(":", 1)[0].strip("[]").lower()
         return host in {"127.0.0.1", "localhost", "::1"}
 
+    def is_cross_origin_request(self) -> bool:
+        origin = self.headers.get("Origin", "").strip()
+        if not origin:
+            return False
+        return (urlparse(origin).hostname or "").lower() not in {"127.0.0.1", "localhost", "::1"}
+
+    def send_bridge_cors_headers(self) -> None:
+        origin = self.headers.get("Origin", "").strip()
+        if not origin:
+            return
+        parsed = urlparse(origin)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "https" or (parsed.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Klong-Token")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Vary", "Origin")
+
+    def do_OPTIONS(self) -> None:
+        if not self.allowed_host():
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_bridge_cors_headers()
+        self.send_header("Access-Control-Max-Age", "600")
+        self.end_headers()
+
     def json_response(self, payload: object, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        self.send_bridge_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -3674,6 +3703,7 @@ class Handler(BaseHTTPRequestHandler):
             if mime == "application/octet-stream":
                 raise ValueError("cached preview is not a supported image")
             self.send_response(HTTPStatus.OK)
+            self.send_bridge_cors_headers()
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(payload)))
             self.send_header("Cache-Control", "public, max-age=86400, immutable")
@@ -3716,6 +3746,7 @@ class Handler(BaseHTTPRequestHandler):
                 length = max(0, end - start + 1) if size > 0 else 0
                 handle.seek(start)
                 self.send_response(HTTPStatus.PARTIAL_CONTENT if is_partial else HTTPStatus.OK)
+                self.send_bridge_cors_headers()
                 self.send_header("Content-Type", mime)
                 self.send_header("Accept-Ranges", "bytes")
                 if is_partial:
@@ -3762,6 +3793,7 @@ class Handler(BaseHTTPRequestHandler):
                     ext = ".mp4" if "video" in content_type else (".webp" if "webp" in content_type else (".jpg" if "jpeg" in content_type else ".png"))
                     safe_name += ext
                 self.send_response(HTTPStatus.OK)
+                self.send_bridge_cors_headers()
                 self.send_header("Content-Type", content_type)
                 if raw_len.isdigit():
                     self.send_header("Content-Length", raw_len)
@@ -3790,6 +3822,7 @@ class Handler(BaseHTTPRequestHandler):
             archive_path, count = self.server.gallery.archive(payload)
             size = archive_path.stat().st_size
             self.send_response(HTTPStatus.OK)
+            self.send_bridge_cors_headers()
             self.send_header("Content-Type", "application/zip")
             self.send_header("Content-Length", str(size))
             self.send_header("Content-Disposition", f'attachment; filename="klong-studio-{count}.zip"')
@@ -3810,6 +3843,7 @@ class Handler(BaseHTTPRequestHandler):
         if snap is None or sub_q is None:
             self.json_response({"error": "session not found"}, HTTPStatus.NOT_FOUND); return
         self.send_response(HTTPStatus.OK)
+        self.send_bridge_cors_headers()
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-store")
         self.send_header("Connection", "keep-alive")
@@ -3861,6 +3895,14 @@ class Handler(BaseHTTPRequestHandler):
         parsed_path = urlparse(self.path)
         if parsed_path.path == "/api/health":
             self.json_response({"ok": True, "version": current_version(), "mode": "local"}); return
+        if (
+            self.is_cross_origin_request()
+            and parsed_path.path.startswith("/api/")
+            and parsed_path.path not in {"/api/preview", "/api/gallery/image", "/api/gallery/media", "/api/download-remote"}
+            and not secrets.compare_digest(self.headers.get("X-Klong-Token", ""), self.server.token)
+        ):
+            self.json_response({"error": "本机桥接令牌无效或已过期，请在网页设置中更新本机令牌", "code": "BRIDGE_AUTH_REQUIRED"}, HTTPStatus.FORBIDDEN)
+            return
         if parsed_path.path == "/api/token":
             sec_site = self.headers.get("Sec-Fetch-Site", "").lower()
             origin = self.headers.get("Origin", "").lower()
@@ -4126,6 +4168,8 @@ def main() -> int:
         threading.Thread(target=library.sync, daemon=True).start()
     url = f"http://{args.host}:{server.server_address[1]}"
     print(f"小恐龙创作工作台: {url}", flush=True)
+    print(f"网页远程联动地址: {url}", flush=True)
+    print(f"网页远程联动令牌: {server.token}", flush=True)
     print(f"Prompt cache: {CACHE_PATH}", flush=True)
     print(f"Studio assets: {jobs.output_dir}", flush=True)
     if not args.no_browser:

@@ -91,7 +91,7 @@ BEGIN {
     count++
     p_idx[count] = count
     p_key[count] = raw_key
-    p_name[count] = (raw_name != "" ? raw_name : ("官方福利 " count))
+    p_name[count] = (raw_name != "" ? raw_name : ("内置密钥 " count))
     p_base[count] = base
     p_host[count] = host
     p_models[count] = raw_models
@@ -182,8 +182,8 @@ BEGIN {
     s_key = nginx_escape(p_key[j])
     printf "    location /api/preset/%d/ {\n", j >> conf
     print  "        default_type application/json;" >> conf
-    print  "        if ($klong_missing_header) { return 403 " sq "{\"error\":{\"message\":\"仅允许从当前工作台页面调用内置福利通道\"}}" sq "; }" >> conf
-    print  "        if ($klong_cross_site) { return 403 " sq "{\"error\":{\"message\":\"拒绝跨站调用内置福利通道\"}}" sq "; }" >> conf
+    print  "        if ($klong_missing_header) { return 403 " sq "{\"error\":{\"message\":\"仅允许从当前工作台页面调用服务端内置密钥\"}}" sq "; }" >> conf
+    print  "        if ($klong_cross_site) { return 403 " sq "{\"error\":{\"message\":\"拒绝跨站调用服务端内置密钥\"}}" sq "; }" >> conf
     print  "        limit_conn klong_preset_conn 1;" >> conf
     print  "        limit_conn_status 429;" >> conf
     print  "        limit_req zone=klong_preset_post burst=2 nodelay;" >> conf

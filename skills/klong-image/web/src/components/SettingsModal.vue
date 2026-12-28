@@ -7,11 +7,10 @@
           <div class="ka-modal-head-left">
             <strong class="ka-modal-title">设置</strong>
             <span
-              class="ka-pill"
+              class="ka-pill ka-head-badge"
               :class="{ ok: readyConnectionCount > 0, 'warn-pill': readyConnectionCount === 0 }"
-              style="height: 21px; padding: 0 8px; font-size: 10.5px"
             >
-              <span class="ka-status-dot" :style="{ width: '5.5px', height: '5.5px', background: readyConnectionCount > 0 ? 'var(--st-ok)' : 'var(--st-warn)' }"></span>
+              <span class="ka-status-dot" :class="{ warn: readyConnectionCount === 0 }"></span>
               <span>{{ readyConnectionCount > 0 ? `已就绪 (${readyConnectionCount} 组密钥)` : '待配置密钥' }}</span>
             </span>
           </div>
@@ -20,7 +19,7 @@
           </button>
         </header>
 
-        <!-- Band 2: Fixed Subbar (Concentric Capsule SegmentedTabs, Never Moves) -->
+        <!-- Band 2: Fixed 3-Tab Concentric Subbar (密钥 | 存储与网络 | Agent 联动) -->
         <div class="ka-modal-subbar">
           <div class="ka-subbar-tabs">
             <SegmentedTabs
@@ -35,7 +34,7 @@
           </div>
         </div>
 
-        <!-- Band 3: Independent Scrollable Body (Outer Shell Height Never Jumps) -->
+        <!-- Band 3: Independent Scrollable Body -->
         <div class="ka-modal-body-scroll">
           <!-- TAB 1: API KEYS -->
           <form
@@ -53,12 +52,9 @@
                 :class="{ active: editingConnectionId === conn.id }"
                 @click="$emit('select-connection', conn.id)"
               >
-                <span class="ka-status-dot" :style="{ background: conn.key_configured ? 'var(--st-ok)' : 'var(--st-warn)' }"></span>
+                <span class="ka-status-dot" :class="{ warn: !conn.key_configured }"></span>
                 <span>{{ conn.name }}</span>
-                <span
-                  v-if="conn.readonly"
-                  style="font-size: 10px; line-height: 1.2; padding: 1px 5px; border-radius: 999px; background: rgba(16, 185, 129, 0.14); color: var(--st-ok); font-weight: 600"
-                >预设</span>
+                <span v-if="conn.readonly" class="ka-preset-tag">内置</span>
               </button>
               <button
                 type="button"
@@ -70,23 +66,20 @@
               </button>
             </div>
 
-            <div
-              v-if="editingConnection?.readonly"
-              style="padding: 10px 12px; border-radius: 11px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.22); font-size: 12px; line-height: 1.55; color: var(--st-text-2)"
-            >
-              当前为服务端预设托管连接，真实密钥由服务端环境变量安全托管。如需更高并发或连接自定义网关，可点击上方「<strong>+ 新增密钥</strong>」添加个人 API Key（系统会自动优先调用自定义密钥）。
+            <div v-if="editingConnection?.readonly" class="ka-preset-banner">
+              当前为服务端环境变量内置密钥（真实密钥在服务端隔离保管，前端不暴露明文）。你也可以点击上方「<strong>+ 新增密钥</strong>」添加个人 API Key，系统会自动优先使用你的个人密钥。
             </div>
 
             <div class="ka-field">
               <label class="ka-label">
                 <span>接口地址 (Base URL)</span>
-                <small style="font-weight: 400; color: var(--st-text-3)">兼容 OpenAI / Gemini / AIGate / New API</small>
+                <small class="ka-label-hint">兼容 OpenAI / Gemini / AIGate / New API</small>
               </label>
               <input
                 :value="connectionForm.base_url"
                 class="ka-input"
                 :disabled="editingConnection?.readonly"
-                placeholder="https://api.openai.com 或兼容网关地址"
+                placeholder="https://api.openai.com 或任意兼容网关地址"
                 @input="$emit('update-form', { base_url: ($event.target as HTMLInputElement).value })"
               />
             </div>
@@ -100,7 +93,7 @@
                 type="password"
                 class="ka-input"
                 :disabled="editingConnection?.readonly"
-                :placeholder="editingConnection?.readonly ? '服务端安全托管（已隐藏真实密钥）' : editingConnection?.key_hint ? `已保存 (${editingConnection.key_hint})，留空保持不变` : '粘贴 sk-...'"
+                :placeholder="editingConnection?.readonly ? '服务端环境变量安全托管' : editingConnection?.key_hint ? `已保存 (${editingConnection.key_hint})，留空保持不变` : '粘贴 sk-...'"
                 autocomplete="off"
                 @input="$emit('update-form', { api_key: ($event.target as HTMLInputElement).value })"
               />
@@ -109,7 +102,7 @@
             <div class="ka-field">
               <label class="ka-label">
                 <span>备注名称</span>
-                <small style="font-weight: 400; color: var(--st-text-3)">可选，多组密钥时便于区分</small>
+                <small class="ka-label-hint">可选，多组密钥自动按模型路由</small>
               </label>
               <input
                 :value="connectionForm.name"
@@ -120,26 +113,22 @@
               />
             </div>
 
-            <label
-              v-if="!editingConnection?.readonly && isCustomGateway"
-              style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--st-text-2); cursor: pointer"
-            >
+            <label v-if="!editingConnection?.readonly" class="ka-check-row">
               <input
                 type="checkbox"
                 :checked="connectionForm.m2a_protocol"
                 @change="$emit('update-form', { m2a_protocol: ($event.target as HTMLInputElement).checked })"
               />
-              <span>启用 Media2API 协议头</span>
+              <span>启用 Media2API 扩展协议头（仅特定上游网关需要）</span>
             </label>
 
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; font-size: 12px; color: var(--st-text-3); padding-top: 2px">
-              <span v-if="hasSyncedAny" style="white-space: nowrap">
-                已同步：图像 {{ syncedCounts.image }} / 视频 {{ syncedCounts.video }} / 对话 {{ syncedCounts.chat }}
+            <div class="ka-conn-summary-row">
+              <span v-if="hasSyncedAny">
+                已同步模型：图像 {{ syncedCounts.image }} / 视频 {{ syncedCounts.video }} / 对话 {{ syncedCounts.chat }}
               </span>
               <button
                 type="button"
-                class="ka-link"
-                style="margin-left: auto; white-space: nowrap"
+                class="ka-link ka-ml-auto"
                 @click="$emit('update:section', 'storage')"
               >
                 超时上限：{{ Math.round(requestTimeout / 60) }} 分钟 (调整)
@@ -153,13 +142,13 @@
               <div class="ka-storage-head">
                 <div class="ka-storage-title-group">
                   <span class="ka-storage-icon-badge">
-                    <Icon icon="lucide:hard-drive" width="16" height="16" />
+                    <Icon icon="lucide:hard-drive" width="15.5" height="15.5" />
                   </span>
                   <div class="ka-storage-title-text">
                     <div class="ka-storage-title-row">
-                      <strong>{{ runtimeMode === 'browser' ? '浏览器本地存储' : '作品保存目录' }}</strong>
+                      <strong>{{ runtimeMode === 'browser' ? '浏览器本地存储' : '本地作品保存目录' }}</strong>
                       <span v-if="runtimeMode === 'browser'" class="ka-pill" :class="{ ok: Boolean(storageStatus.browser_persisted) }">
-                        {{ storageStatus.browser_persisted ? '持久化保护中' : '本机隔离存储' }}
+                        {{ storageStatus.browser_persisted ? '持久化保护中' : '浏览器隔离存储' }}
                       </span>
                     </div>
                     <span class="ka-storage-sub">
@@ -167,7 +156,7 @@
                         runtimeMode === 'browser'
                           ? (storageStatus.quota_bytes > 0
                               ? `浏览器可用配额约 ${formatBytesFn(storageStatus.quota_bytes)}`
-                              : 'IndexedDB 本地数据库，零服务端落盘')
+                              : 'IndexedDB 本地存储，零服务端落盘')
                           : (storageStatus.output_dir || '本地磁盘作品保存目录')
                       }}
                     </span>
@@ -215,14 +204,14 @@
                 <div class="ka-storage-path-row">
                   <input
                     :value="storageDraftPath"
-                    class="ka-input ka-storage-path-input"
+                    class="ka-input"
                     :disabled="storageStatus.locked || storageBusy"
                     @input="$emit('update:storageDraftPath', ($event.target as HTMLInputElement).value)"
                   />
-                  <button v-if="!storageStatus.locked" type="button" class="ka-btn sm" :disabled="storageBusy" @click="$emit('pick-folder')">浏览</button>
-                  <button type="button" class="ka-btn sm" :disabled="storageBusy" @click="$emit('open-folder')">打开</button>
+                  <button v-if="!storageStatus.locked && !isBridgedLocal" type="button" class="ka-btn sm" :disabled="storageBusy" @click="$emit('pick-folder')">浏览</button>
+                  <button v-if="!isBridgedLocal" type="button" class="ka-btn sm" :disabled="storageBusy" @click="$emit('open-folder')">打开</button>
                 </div>
-                <div v-if="!storageStatus.locked" style="display: flex; justify-content: flex-end; gap: 8px">
+                <div v-if="!storageStatus.locked" class="ka-row-end">
                   <button type="button" class="ka-btn sm" :disabled="storageBusy" @click="$emit('reset-folder')">恢复默认</button>
                   <button
                     type="button"
@@ -236,7 +225,7 @@
               </template>
               <p v-else class="ka-storage-note">
                 <Icon icon="lucide:shield-check" width="14.5" height="14.5" class="ka-storage-note-icon" />
-                <span>API 密钥（AES-GCM 256 位不可导出加密）、生成作品与对话均仅保存在当前浏览器，多用户物理隔离；换设备或清理浏览器缓存前请先在「作品库」打包备份。</span>
+                <span>API 密钥（AES-GCM 256 位不可导出加密）、生成作品与对话均仅保存在当前浏览器，多用户物理隔离；清理浏览器缓存前可在「作品库」打包备份。</span>
               </p>
             </div>
 
@@ -291,28 +280,147 @@
             </div>
           </div>
 
-          <!-- TAB 3: LOCAL CLI & SKILL BRIDGE (Merged from standalone Agent Setup Modal) -->
+          <!-- TAB 3: AGENT BRIDGE (Works on BOTH Web via Local Loopback Bridge AND Native Local Python!) -->
           <form
-            v-else-if="section === 'agents'"
+            v-else
             id="ka-settings-cli-form"
             class="ka-settings-pane"
             @submit.prevent="$emit('save-detect-cli')"
           >
+            <!-- Web-to-Local Bridge Card (Lets hosted web pages link directly to local 127.0.0.1 Python Agent bridge!) -->
+            <div v-if="runtimeMode === 'browser' || isBridgedLocal" class="ka-storage-card">
+              <div class="ka-storage-head">
+                <div class="ka-storage-title-group">
+                  <span class="ka-storage-icon-badge">
+                    <Icon icon="lucide:plug-zap" width="15.5" height="15.5" />
+                  </span>
+                  <div class="ka-storage-title-text">
+                    <div class="ka-storage-title-row">
+                      <strong>网页直连本机 Agent 服务</strong>
+                      <span class="ka-pill" :class="{ ok: isBridgedLocal }">
+                        {{ isBridgedLocal ? '已连接本机' : '未连接' }}
+                      </span>
+                    </div>
+                    <span class="ka-storage-sub">
+                      {{
+                        isBridgedLocal
+                          ? `当前网页已桥接至 ${bridgeUrl}，可直接调用本机 Codex / Claude Code / Antigravity`
+                          : '在本机启动 prompt_studio.py 后填入终端令牌，网页端即可直接调用你电脑上的本地 Agent'
+                      }}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  v-if="isBridgedLocal"
+                  type="button"
+                  class="ka-btn sm danger"
+                  @click="$emit('disconnect-bridge')"
+                >
+                  断开本机桥接
+                </button>
+              </div>
+
+              <div v-if="!isBridgedLocal" class="ka-bridge-form-grid">
+                <input
+                  :value="bridgeUrlDraft"
+                  class="ka-input mono"
+                  placeholder="http://127.0.0.1:8765"
+                  @input="$emit('update:bridgeUrlDraft', ($event.target as HTMLInputElement).value)"
+                />
+                <input
+                  :value="bridgeTokenDraft"
+                  type="password"
+                  class="ka-input mono"
+                  placeholder="粘贴本机终端输出的联动令牌"
+                  autocomplete="off"
+                  @input="$emit('update:bridgeTokenDraft', ($event.target as HTMLInputElement).value)"
+                  @keydown.enter.prevent="$emit('connect-bridge')"
+                />
+                <button
+                  type="button"
+                  class="ka-btn primary"
+                  :disabled="connectingBridge || !bridgeTokenDraft.trim()"
+                  @click="$emit('connect-bridge')"
+                >
+                  <Icon :icon="connectingBridge ? 'lucide:loader-circle' : 'lucide:link'" :class="{ spin: connectingBridge }" width="13.5" height="13.5" />
+                  <span>{{ connectingBridge ? '连接中…' : '连接本机' }}</span>
+                </button>
+              </div>
+            </div>
+
             <SegmentedTabs
               :model-value="agentSetupTab"
               :options="agentSetupTabOptions"
               variant="capsule"
               size="sm"
               block
-              aria-label="本地智能体引擎"
+              aria-label="智能体引擎"
               @update:model-value="$emit('switch-agent-tab', $event)"
             />
+
+            <div v-if="runtimeMode === 'local' && agentSetupTab === 'all'" class="ka-setup-runtime-list">
+              <div
+                v-for="rt in localCliRuntimes"
+                :key="rt.id"
+                class="ka-setup-runtime-row"
+              >
+                <div class="ka-setup-rt-info">
+                  <div class="ka-setup-rt-head">
+                    <strong>{{ rt.name }}</strong>
+                    <span class="ka-pill" :class="{ ok: rt.available }">
+                      {{ rt.available ? '已就绪' : (rt.badge || '待检测') }}
+                    </span>
+                    <span v-if="rt.available && rt.default_model" class="ka-setup-rt-model mono">
+                      {{ rt.default_model }}
+                    </span>
+                  </div>
+                  <span class="ka-setup-rt-sub">
+                    {{ rt.available ? '可在 Agent 对话框直接切换模型与思考档位' : '本机未检测到命令，可复制下方指令自动安装或手动指定路径' }}
+                  </span>
+                </div>
+                <div class="ka-setup-rt-acts">
+                  <button
+                    v-if="rt.available && agentEngine !== rt.id"
+                    type="button"
+                    class="ka-btn sm primary"
+                    @click="$emit('pick-agent-engine', String(rt.id))"
+                  >
+                    使用
+                  </button>
+                  <button
+                    type="button"
+                    class="ka-btn sm"
+                    @click="$emit('switch-agent-tab', rt.id)"
+                  >
+                    {{ rt.available ? '路径' : '配置' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <template v-else-if="runtimeMode === 'local' && selectedSetupRuntime">
+              <div v-if="selectedSetupRuntime.desktop_note" class="ka-subnote-box">
+                {{ selectedSetupRuntime.desktop_note }}
+              </div>
+              <div class="ka-field">
+                <label class="ka-label">
+                  <span>自定义可执行文件路径</span>
+                  <small class="ka-label-hint">可选，安装在非标准目录时填写</small>
+                </label>
+                <input
+                  :value="cliCustomPathDraft"
+                  class="ka-input mono"
+                  :placeholder="`例如 ~/.local/bin/${selectedSetupRuntime.id === 'claude' ? 'claude' : selectedSetupRuntime.id}`"
+                  @input="$emit('update:cliCustomPathDraft', ($event.target as HTMLInputElement).value)"
+                />
+              </div>
+            </template>
 
             <div class="ka-ai-setup-card">
               <div class="ka-ai-setup-head">
                 <div class="ka-ai-setup-title">
-                  <Icon icon="lucide:terminal" width="14.5" height="14.5" />
-                  <span>一键复制受控指令，交由本地 AI 挂载 Skill 与 CLI</span>
+                  <Icon icon="lucide:terminal" width="14" height="14" />
+                  <span>一键复制指令，交由本地 AI 自动挂载 Skill 与启动桥接</span>
                 </div>
                 <button
                   type="button"
@@ -320,157 +428,18 @@
                   @click="$emit('copy-ai-prompt')"
                 >
                   <Icon :icon="copiedSetupPrompt ? 'lucide:check' : 'lucide:copy'" width="12.5" height="12.5" />
-                  <span>{{ copiedSetupPrompt ? '已复制配置指令' : '复制配置文案' }}</span>
+                  <span>{{ copiedSetupPrompt ? '已复制' : '复制指令' }}</span>
                 </button>
               </div>
-              <p class="ka-ai-setup-desc">
-                {{
-                  runtimeMode === 'browser'
-                    ? '日常在线创作无需安装本机环境。若希望在个人电脑上直连 Codex / Claude Code / Antigravity 并挂载生图视频 Skill，可复制下方受控指令发给本地 AI 助手：'
-                    : '下方受控提示词内置「先列清单确认、禁用提权、目录隔离」约束，可发给本机 Antigravity、Codex 或 Claude Code 自动挂载：'
-                }}
-              </p>
               <pre class="ka-ai-setup-pre">{{ currentSetupPromptText }}</pre>
             </div>
-
-            <div v-if="agentSetupTab === 'all'" class="ka-setup-runtime-list">
-              <div
-                v-for="rt in localCliRuntimes"
-                :key="rt.id"
-                class="ka-setup-runtime-row"
-              >
-                <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
-                  <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap">
-                    <strong style="font-size: 13px">{{ rt.name }}</strong>
-                    <span class="ka-pill" :class="{ ok: rt.available }">
-                      {{ rt.available ? '已就绪' : (rt.badge || '待连接') }}
-                    </span>
-                    <span v-if="rt.available && rt.default_model" class="mono" style="font-size: 11px; color: var(--st-text-3)">
-                      {{ rt.default_model }}
-                    </span>
-                  </div>
-                  <span style="font-size: 11.5px; color: var(--st-text-3)">
-                    {{ rt.available ? '支持在 Agent 对话框切换模型与思考档位' : '复制上方文案发给本地 AI，或切到对应标签配置' }}
-                  </span>
-                </div>
-                <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0">
-                  <button
-                    v-if="rt.available && agentEngine !== rt.id"
-                    type="button"
-                    class="ka-btn sm primary"
-                    @click="$emit('pick-agent-engine', String(rt.id))"
-                  >
-                    切换使用
-                  </button>
-                  <button
-                    type="button"
-                    class="ka-btn sm"
-                    @click="$emit('switch-agent-tab', rt.id)"
-                  >
-                    {{ rt.available ? '路径设置' : '单独配置' }}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <template v-else-if="selectedSetupRuntime">
-              <div
-                v-if="selectedSetupRuntime.desktop_note"
-                style="padding: 10px 13px; border-radius: 12px; background: var(--st-inset); border: 1px solid var(--st-border); font-size: 12px; color: var(--st-text-2); line-height: 1.6"
-              >
-                {{ selectedSetupRuntime.desktop_note }}
-              </div>
-
-              <div v-if="runtimeMode === 'local'" class="ka-field">
-                <label class="ka-label">
-                  <span>自定义可执行文件路径</span>
-                  <small style="font-weight: 400; color: var(--st-text-3)">可选，安装在非标准目录时填写</small>
-                </label>
-                <input
-                  :value="cliCustomPathDraft"
-                  class="ka-input"
-                  :placeholder="`例如 ~/.local/bin/${selectedSetupRuntime.id === 'claude' ? 'claude' : selectedSetupRuntime.id}`"
-                  @input="$emit('update:cliCustomPathDraft', ($event.target as HTMLInputElement).value)"
-                />
-              </div>
-            </template>
-
-            <div class="ka-security-notice" role="note">
-              <div class="ka-security-notice-head">
-                <Icon icon="lucide:shield-alert" width="14" height="14" style="flex-shrink: 0" />
-                <strong>本机部署安全提醒</strong>
-              </div>
-              <div style="font-size: 11.8px; line-height: 1.55">
-                本机 Python 模式直连终端 CLI 拥有本地读写权限，仅限 <code>127.0.0.1</code> 本机回环自用，切勿公网暴露；公网或团队托管请使用浏览器沙盒隔离的 Docker 容器版。
-              </div>
-            </div>
           </form>
-
-          <!-- TAB 4: UPDATES -->
-          <div v-else class="ka-settings-pane">
-            <div class="ka-storage-card">
-              <div class="ka-storage-head">
-                <div class="ka-storage-title-group">
-                  <span class="ka-storage-icon-badge">
-                    <Icon icon="lucide:refresh-cw" :class="{ spin: updateStatus.checking }" width="15" height="15" />
-                  </span>
-                  <div class="ka-storage-title-text">
-                    <div class="ka-storage-title-row">
-                      <strong>小恐龙工作台 v{{ appVersion }}</strong>
-                      <span class="ka-pill" :class="{ ok: !updateAvailable && !updateStatus.checking, 'warn-pill': updateAvailable }">
-                        {{ updateStatus.checking ? '检查中' : updateAvailable ? `发现新版 ${updateStatus.latestVersion}` : '已是最新' }}
-                      </span>
-                    </div>
-                    <span class="ka-storage-sub">
-                      {{ runtimeMode === 'browser' ? 'Docker / 云端托管版通过拉取最新镜像平滑升级' : '本机桌面模式支持一键拉取最新发行版并热重启' }}
-                    </span>
-                  </div>
-                </div>
-                <div class="ka-storage-actions">
-                  <button type="button" class="ka-btn sm" :disabled="updateStatus.checking || updatingSystem" @click="$emit('check-updates')">
-                    <Icon icon="lucide:refresh-cw" :class="{ spin: updateStatus.checking }" width="12.5" height="12.5" />
-                    <span>检查更新</span>
-                  </button>
-                  <button v-if="runtimeMode === 'local'" type="button" class="ka-btn sm primary" :disabled="updatingSystem" @click="$emit('run-update')">
-                    <Icon :icon="updatingSystem ? 'lucide:loader-circle' : 'lucide:arrow-up-circle'" :class="{ spin: updatingSystem }" width="13.5" height="13.5" />
-                    <span>{{ updatingSystem ? '更新中…' : '一键更新' }}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="ka-storage-stats">
-                <div class="ka-storage-stat-cell">
-                  <small>当前运行版本</small>
-                  <strong class="mono">v{{ appVersion }}</strong>
-                </div>
-                <div class="ka-storage-stat-cell">
-                  <small>最新发布版本</small>
-                  <strong class="mono">{{ updateStatus.latestVersion ? `v${String(updateStatus.latestVersion).replace(/^v/i, '')}` : `v${appVersion}` }}</strong>
-                </div>
-                <div class="ka-storage-stat-cell">
-                  <small>运行环境</small>
-                  <strong>{{ runtimeMode === 'browser' ? '浏览器隔离容器' : '本机 Python 服务' }}</strong>
-                </div>
-              </div>
-
-              <p class="ka-storage-note">
-                <Icon icon="lucide:github" width="14.5" height="14.5" style="flex-shrink: 0; margin-top: 2px; color: var(--st-text-2)" />
-                <span>
-                  开源仓库地址：
-                  <a href="https://github.com/yukkcat/klong-studio" target="_blank" rel="noopener noreferrer" class="ka-link" style="color: var(--st-text); text-decoration: underline">
-                    github.com/yukkcat/klong-studio
-                  </a>
-                  （MIT License，支持多架构 Docker 镜像与本地 Agent Skill 部署）。
-                </span>
-              </p>
-            </div>
-          </div>
         </div>
 
-        <!-- Band 4: Fixed Footer Bar (54px, Always Anchored Like aigate) -->
+        <!-- Band 4: Fixed Footer Bar -->
         <footer class="ka-modal-foot-bar">
           <template v-if="section === 'connections'">
-            <div style="display: flex; align-items: center; gap: 8px">
+            <div class="ka-inline-actions">
               <button
                 v-if="editingConnection && !editingConnection.readonly"
                 type="button"
@@ -497,8 +466,7 @@
                 v-if="!editingConnection?.readonly"
                 type="submit"
                 form="ka-settings-conn-form"
-                class="ka-btn primary"
-                style="min-width: 92px"
+                class="ka-btn primary ka-min-btn"
                 :disabled="savingConnection || testingConnection || (!editingConnection && !connectionForm.api_key.trim())"
               >
                 <Icon v-if="savingConnection || testingConnection" icon="lucide:loader-circle" class="spin" width="13.5" height="13.5" />
@@ -508,15 +476,15 @@
           </template>
 
           <template v-else-if="section === 'storage'">
-            <span style="font-size: 11.5px; color: var(--st-text-3)">网络与超时修改实时生效</span>
+            <span class="ka-foot-hint">网络与超时修改实时生效</span>
             <div class="ka-modal-foot-actions">
               <button type="button" class="ka-btn primary" @click="$emit('close')">完成</button>
             </div>
           </template>
 
-          <template v-else-if="section === 'agents'">
-            <span style="font-size: 11.5px; color: var(--st-text-3)">
-              {{ runtimeMode === 'local' ? '已启用本机 CLI 桥接检测' : '当前为云端浏览器隔离模式' }}
+          <template v-else>
+            <span class="ka-foot-hint">
+              {{ runtimeMode === 'local' ? (isBridgedLocal ? '已通过本机回环安全桥接' : '本机 CLI 桥接仅限 127.0.0.1 回环调用') : '本机回环桥接仅限 127.0.0.1，不经过第三方服务器' }}
             </span>
             <div class="ka-modal-foot-actions">
               <template v-if="runtimeMode === 'local' && agentSetupTab === 'all'">
@@ -527,7 +495,7 @@
                   @click="$emit('refresh-all-cli')"
                 >
                   <Icon :icon="probingCliRuntimes ? 'lucide:loader-circle' : 'lucide:refresh-cw'" :class="{ spin: probingCliRuntimes }" width="13" height="13" />
-                  <span>{{ probingCliRuntimes ? '检测中…' : '重新检测全部' }}</span>
+                  <span>{{ probingCliRuntimes ? '检测中…' : '重新检测' }}</span>
                 </button>
               </template>
               <template v-else-if="runtimeMode === 'local' && selectedSetupRuntime">
@@ -563,20 +531,6 @@
               <button type="button" class="ka-btn" @click="$emit('close')">关闭</button>
             </div>
           </template>
-
-          <template v-else>
-            <a
-              href="https://github.com/yukkcat/klong-studio/releases"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="ka-link"
-            >
-              查看版本发行日志 ↗
-            </a>
-            <div class="ka-modal-foot-actions">
-              <button type="button" class="ka-btn" @click="$emit('close')">关闭</button>
-            </div>
-          </template>
         </footer>
       </section>
     </div>
@@ -590,9 +544,13 @@ import SegmentedTabs, { type TabOption } from './SegmentedTabs.vue'
 
 const props = defineProps<{
   open: boolean
-  section: 'connections' | 'storage' | 'agents' | 'updates'
+  section: 'connections' | 'storage' | 'agents'
   runtimeMode: 'local' | 'browser'
-  appVersion: string
+  isBridgedLocal: boolean
+  bridgeUrl: string
+  bridgeUrlDraft: string
+  bridgeTokenDraft: string
+  connectingBridge: boolean
   connections: Array<any>
   editingConnectionId: string
   editingConnection: Record<string, any> | null
@@ -605,9 +563,6 @@ const props = defineProps<{
   storageBusy: boolean
   requestTimeout: number
   networkRetries: number
-  updateStatus: { latestVersion: string; checking: boolean; checked: boolean; error: string }
-  updateAvailable: boolean
-  updatingSystem: boolean
   formatBytesFn: (v: number) => string
   agentSetupTab: 'all' | 'agy' | 'codex' | 'claude'
   agentSetupTabOptions: TabOption<any>[]
@@ -623,7 +578,7 @@ const props = defineProps<{
 
 defineEmits<{
   (e: 'close'): void
-  (e: 'update:section', v: 'connections' | 'storage' | 'agents' | 'updates'): void
+  (e: 'update:section', v: 'connections' | 'storage' | 'agents'): void
   (e: 'new-connection'): void
   (e: 'select-connection', id: string): void
   (e: 'delete-connection'): void
@@ -639,8 +594,6 @@ defineEmits<{
   (e: 'clear-browser'): void
   (e: 'update:requestTimeout', v: number): void
   (e: 'update:networkRetries', v: number): void
-  (e: 'check-updates'): void
-  (e: 'run-update'): void
   (e: 'switch-agent-tab', tab: any): void
   (e: 'copy-ai-prompt'): void
   (e: 'pick-agent-engine', id: string): void
@@ -648,6 +601,10 @@ defineEmits<{
   (e: 'refresh-all-cli'): void
   (e: 'save-detect-cli'): void
   (e: 'install-cli'): void
+  (e: 'update:bridgeUrlDraft', v: string): void
+  (e: 'update:bridgeTokenDraft', v: string): void
+  (e: 'connect-bridge'): void
+  (e: 'disconnect-bridge'): void
 }>()
 
 const readyConnectionCount = computed(() => (
@@ -657,8 +614,7 @@ const readyConnectionCount = computed(() => (
 const modalTabOptions = computed(() => [
   { value: 'connections', label: '密钥', icon: 'lucide:key-round' },
   { value: 'storage', label: '存储与网络', icon: 'lucide:hard-drive' },
-  { value: 'agents', label: '本地联动', icon: 'lucide:terminal' },
-  { value: 'updates', label: '更新', icon: 'lucide:refresh-cw', dot: props.updateAvailable },
+  { value: 'agents', label: 'Agent 联动', icon: 'lucide:terminal', dot: props.isBridgedLocal },
 ])
 
 const timeoutOptions = [
@@ -673,11 +629,6 @@ const retryOptions = [
   { value: 1, label: '重试 1 次' },
   { value: 2, label: '重试 2 次' },
 ]
-
-const isCustomGateway = computed(() => {
-  const url = String(props.connectionForm.base_url || '').trim().toLowerCase()
-  return Boolean(url && !url.includes('klong.lat'))
-})
 
 const hasSyncedAny = computed(() => (
   props.syncedCounts.image + props.syncedCounts.video + props.syncedCounts.chat > 0

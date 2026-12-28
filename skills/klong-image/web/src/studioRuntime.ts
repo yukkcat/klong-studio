@@ -37,12 +37,98 @@ export type AgentStreamEvent = {
 
 export interface StudioRuntime {
   readonly mode: RuntimeMode
+  readonly bridged?: boolean
+  readonly bridgeUrl?: string
   request(path: string, options?: RequestInit): Promise<any>
   subscribeAgentSession(sessionId: string, onEvent: (ev: AgentStreamEvent) => void): () => void
   archive(payload: Record<string, unknown>): Promise<Blob>
   promptPreview(item: { id: string; preview?: string }): string
   downloadUrl(url: string): string
   dispose(): void
+}
+
+export type LocalBridgeConfig = {
+  url: string
+  token: string
+}
+
+const LOCAL_BRIDGE_STORAGE_KEY = 'klong-studio-local-bridge-v1'
+
+export function normalizeLocalBridgeUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '') || 'http://127.0.0.1:8765'
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error('本机桥接地址格式不正确，例如 http://127.0.0.1:8765')
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (parsed.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(host)) {
+    throw new Error('本机桥接仅允许连接本机回环地址 (http://127.0.0.1 或 http://localhost)')
+  }
+  return `${parsed.protocol}//${parsed.host}`
+}
+
+export function getSavedLocalBridge(): LocalBridgeConfig | null {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_BRIDGE_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    const url = normalizeLocalBridgeUrl(String(parsed?.url || ''))
+    const token = String(parsed?.token || '').trim()
+    return url && token ? { url, token } : null
+  } catch {
+    return null
+  }
+}
+
+export async function verifyAndSaveLocalBridge(rawUrl: string, rawToken: string): Promise<{ url: string; version: string }> {
+  const url = normalizeLocalBridgeUrl(rawUrl)
+  const token = String(rawToken || '').trim()
+  if (!token) throw new Error('请粘贴本机启动终端打印的网页远程联动令牌')
+  let healthRes: Response
+  try {
+    healthRes = await fetch(`${url}/api/health`, { cache: 'no-store' })
+  } catch {
+    throw new Error(`无法连接 ${url}，请先在本机运行 python3 skills/klong-image/scripts/prompt_studio.py`)
+  }
+  if (!healthRes.ok) throw new Error(`本机服务状态异常 (HTTP ${healthRes.status})`)
+  const health = await healthRes.json().catch(() => ({}))
+  const authRes = await fetch(`${url}/api/agent/runtimes`, {
+    headers: { 'X-Klong-Token': token },
+    cache: 'no-store',
+  })
+  if (!authRes.ok) {
+    const err = await authRes.json().catch(() => ({}))
+    throw new Error(err?.error || '本机联动令牌校验失败，请核对终端输出的最新令牌')
+  }
+  window.localStorage.setItem(LOCAL_BRIDGE_STORAGE_KEY, JSON.stringify({ url, token }))
+  return { url, version: String(health?.version || '') }
+}
+
+export function clearSavedLocalBridge(): void {
+  try {
+    window.localStorage.removeItem(LOCAL_BRIDGE_STORAGE_KEY)
+  } catch {}
+}
+
+function rewriteBridgeApiUrls<T>(value: T, baseOrigin: string): T {
+  if (!baseOrigin || value === null || value === undefined) return value
+  if (typeof value === 'string') {
+    if (value.startsWith('/api/')) return `${baseOrigin}${value}` as unknown as T
+    return value
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => rewriteBridgeApiUrls(item, baseOrigin)) as unknown as T
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, any> = {}
+    for (const [k, v] of Object.entries(value as Record<string, any>)) {
+      out[k] = rewriteBridgeApiUrls(v, baseOrigin)
+    }
+    return out as T
+  }
+  return value
 }
 
 type ServerPresetEntry = {
@@ -629,10 +715,21 @@ function hasFollowUpImageEditIntent(text: string): boolean {
 
 class LocalRuntime implements StudioRuntime {
   readonly mode = 'local' as const
+  readonly bridged: boolean
+  readonly bridgeUrl: string
 
-  constructor(private token: string) {}
+  constructor(private token: string, private baseOrigin = '') {
+    this.bridgeUrl = baseOrigin.replace(/\/+$/, '')
+    this.bridged = Boolean(this.bridgeUrl)
+  }
+
+  private resolveUrl(path: string): string {
+    if (!this.bridgeUrl || /^https?:\/\//i.test(path)) return path
+    return `${this.bridgeUrl}${path.startsWith('/') ? path : `/${path}`}`
+  }
 
   private async refreshToken(): Promise<boolean> {
+    if (this.bridged) return false
     try {
       const res = await fetch('/api/token', { cache: 'no-store' })
       if (res.ok) {
@@ -656,7 +753,7 @@ class LocalRuntime implements StudioRuntime {
   }
 
   async request(path: string, options: RequestInit = {}, retried = false): Promise<any> {
-    const response = await fetch(path, {
+    const response = await fetch(this.resolveUrl(path), {
       ...options,
       headers: { ...(options.headers || {}), 'X-Klong-Token': this.token },
     })
@@ -668,18 +765,18 @@ class LocalRuntime implements StudioRuntime {
       if (!response.ok) throw await responseError(response)
       const rawText = await response.text()
       try {
-        return JSON.parse(rawText)
+        return rewriteBridgeApiUrls(JSON.parse(rawText), this.bridgeUrl)
       } catch {
         throw new Error('本地服务返回了非 JSON 响应，请刷新页面重试')
       }
     }
     const data = await response.json()
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`)
-    return data
+    return rewriteBridgeApiUrls(data, this.bridgeUrl)
   }
 
   async archive(payload: Record<string, unknown>, retried = false): Promise<Blob> {
-    const response = await fetch('/api/gallery/archive', {
+    const response = await fetch(this.resolveUrl('/api/gallery/archive'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Klong-Token': this.token },
       body: JSON.stringify(payload),
@@ -692,18 +789,19 @@ class LocalRuntime implements StudioRuntime {
   }
 
   promptPreview(item: { id: string; preview?: string }) {
-    return item.preview || `/api/preview?id=${encodeURIComponent(item.id)}`
+    return item.preview || this.resolveUrl(`/api/preview?id=${encodeURIComponent(item.id)}`)
   }
 
   downloadUrl(url: string) {
-    return `${url}${url.includes('?') ? '&' : '?'}download=1`
+    const resolved = this.resolveUrl(url)
+    return `${resolved}${resolved.includes('?') ? '&' : '?'}download=1`
   }
 
   subscribeAgentSession(sessionId: string, onEvent: (ev: AgentStreamEvent) => void): () => void {
     const ctrl = new AbortController()
     const run = async (retried = false) => {
       try {
-        const res = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}/stream`, {
+        const res = await fetch(this.resolveUrl(`/api/agent/sessions/${encodeURIComponent(sessionId)}/stream`), {
           headers: { 'X-Klong-Token': this.token, Accept: 'text/event-stream' },
           cache: 'no-store',
           signal: ctrl.signal,
@@ -731,7 +829,7 @@ class LocalRuntime implements StudioRuntime {
             const jsonStr = line.slice(5).trim()
             if (!jsonStr) continue
             try {
-              const parsed = JSON.parse(jsonStr) as AgentStreamEvent
+              const parsed = rewriteBridgeApiUrls(JSON.parse(jsonStr) as AgentStreamEvent, this.bridgeUrl)
               if (parsed && parsed.type) onEvent(parsed)
             } catch {}
           }
@@ -3703,7 +3801,7 @@ class BrowserRuntime implements StudioRuntime {
       + '【执行步骤】\n'
       + '1. 将 `https://github.com/yukkcat/klong-studio.git` 克隆到 `~/klong-studio`（若已存在则先询问我是否执行 `git pull` 更新）。\n'
       + `2. ${linkCmd}\n`
-      + '3. 启动本地回环桥接服务：`python3 ~/klong-studio/skills/klong-image/scripts/prompt_studio.py --host 127.0.0.1 --port 8765`，确认 `http://127.0.0.1:8765/api/health` 正常后告知我本机访问地址。'
+      + '3. 启动本地回环桥接服务：`python3 ~/klong-studio/skills/klong-image/scripts/prompt_studio.py --host 127.0.0.1 --port 8765 --no-browser`，确认 `http://127.0.0.1:8765/api/health` 正常后，将终端打印的「网页远程联动地址」与「网页远程联动令牌」告知我（可直接填入当前网页设置的本机桥接栏联动调用）。'
     )
     return {
       all: buildFor(
@@ -5099,6 +5197,18 @@ class BrowserRuntime implements StudioRuntime {
 }
 
 export async function createStudioRuntime(token: string): Promise<StudioRuntime> {
-  if (token && token !== '__KLONG_TOKEN__') return new LocalRuntime(token)
+  if (token && token !== '__KLONG_TOKEN__') return new LocalRuntime(token, '')
+  const savedBridge = getSavedLocalBridge()
+  if (savedBridge) {
+    try {
+      const check = await fetch(`${savedBridge.url}/api/agent/runtimes`, {
+        headers: { 'X-Klong-Token': savedBridge.token },
+        cache: 'no-store',
+      })
+      if (check.ok) {
+        return new LocalRuntime(savedBridge.token, savedBridge.url)
+      }
+    } catch {}
+  }
   return new BrowserRuntime().initialize()
 }

@@ -408,13 +408,13 @@ html[data-theme="light"] .ka-tabs-root.variant-capsule {
 
 .ka-select-trigger {
   width: 100%;
-  height: 38px;
+  height: 34px;
   padding: 0 13px;
-  border-radius: var(--st-radius-md);
-  border: 1px solid var(--st-border);
+  border-radius: 999px;
+  border: 1px solid var(--st-border-strong);
   background: var(--st-inset);
   color: var(--st-text);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 560;
   display: inline-flex;
   align-items: center;
@@ -989,8 +989,12 @@ html[data-theme="light"] .ka-keyring-pill:hover {
   background: var(--st-ok);
   flex-shrink: 0;
 }
+.ka-status-dot.warn,
 .ka-keyring-pill.unconfigured .ka-status-dot {
   background: var(--st-warn);
+}
+.ka-status-dot.danger {
+  background: var(--st-danger);
 }
 
 .ka-icon-btn {
@@ -1019,8 +1023,8 @@ html[data-theme="light"] .ka-keyring-pill:hover {
 }
 
 .ka-btn {
-  height: 36px;
-  padding: 0 16px;
+  height: 34px;
+  padding: 0 15px;
   border-radius: 999px;
   border: 1px solid var(--st-border-strong);
   background: var(--st-card-2);
@@ -1057,9 +1061,15 @@ html[data-theme="light"] .ka-keyring-pill:hover {
   background: var(--st-danger-soft);
 }
 .ka-btn.sm {
-  height: 30px;
-  padding: 0 13px;
+  height: 29px;
+  padding: 0 12px;
   font-size: 12px;
+  border-radius: 999px;
+}
+.ka-btn.xs {
+  height: 25px;
+  padding: 0 10px;
+  font-size: 11.5px;
   border-radius: 999px;
 }
 
@@ -2170,15 +2180,78 @@ html[data-theme="light"] .ka-keyring-pill:hover {
 
 .ka-field-row.is-compact-selects {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: 8px;
 }
 
 .ka-field-row.is-compact-selects .ka-select-trigger {
-  height: 34px;
-  padding: 0 10px;
+  height: 33px;
+  padding: 0 12px;
   font-size: 12px;
-  border-radius: 11px;
+  border-radius: 999px;
+}
+
+.ka-mobile-studio-switch {
+  display: none;
+}
+
+/* Collapsible Advanced Options Accordion (aigate .pol-grp-acc Rhythm) */
+.ka-adv-box {
+  border-radius: 14px;
+  background: var(--st-inset);
+  border: 1px solid var(--st-border);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+.ka-adv-box:hover {
+  border-color: var(--st-border-strong);
+}
+.ka-adv-toggle {
+  width: 100%;
+  height: 36px;
+  padding: 0 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 580;
+  color: var(--st-text-2);
+}
+.ka-adv-toggle:hover,
+.ka-adv-toggle.open {
+  color: var(--st-text);
+}
+.ka-adv-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ka-adv-chevron {
+  color: var(--st-text-3);
+  transition: transform 0.18s var(--st-ease-out);
+  flex-shrink: 0;
+}
+.ka-adv-chevron.rotated {
+  transform: rotate(180deg);
+}
+.ka-adv-body {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--st-border);
+  background: var(--st-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ka-subpanel-fields {
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: var(--st-inset);
+  border: 1px solid var(--st-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .ka-label {
@@ -2307,8 +2380,9 @@ html[data-theme="light"] .ka-keyring-pill:hover {
 }
 
 .ka-ratio-tile {
-  height: 36px;
-  border-radius: var(--st-radius-sm);
+  height: 31px;
+  padding: 0 8px;
+  border-radius: 999px;
   border: 1px solid var(--st-border);
   background: var(--st-inset);
   color: var(--st-text-3);
@@ -3166,51 +3240,7 @@ html[data-theme="light"] .ka-ratio-tile.active {
   transform: translateY(-5px) scale(0.97);
 }
 
-/* Artwork Masonry & Floating Capsule Action Dock */
-.ka-masonry {
-  column-count: 3;
-  column-gap: 16px;
-}
-.ka-masonry.is-single {
-  column-count: 1;
-  max-width: min(760px, 100%);
-  margin: 0 auto;
-}
-.ka-masonry.is-single .ka-art-card img {
-  max-height: calc(100dvh - 196px);
-  object-fit: contain;
-}
-.ka-masonry.is-pair {
-  column-count: 2;
-  max-width: min(1180px, 100%);
-  margin: 0 auto;
-}
-.ka-masonry.cols-4 {
-  column-count: 4;
-}
-@media (min-width: 1680px) {
-  .ka-masonry { column-count: 4; }
-  .ka-masonry.is-single { column-count: 1; }
-  .ka-masonry.is-pair { column-count: 2; }
-  .ka-masonry.cols-4 { column-count: 5; }
-}
-@media (min-width: 2160px) {
-  .ka-masonry { column-count: 5; }
-  .ka-masonry.is-single { column-count: 1; }
-  .ka-masonry.is-pair { column-count: 2; }
-  .ka-masonry.cols-4 { column-count: 6; }
-}
-@media (max-width: 980px) {
-  .ka-masonry.cols-4 { column-count: 3; }
-  .ka-masonry { column-count: 2; }
-  .ka-masonry.is-single { column-count: 1; }
-}
-@media (max-width: 680px) {
-  .ka-masonry.cols-4 { column-count: 2; }
-  .ka-masonry,
-  .ka-masonry.is-pair { column-count: 1; }
-}
-
+/* Artwork Cards & Floating Capsule Action Dock */
 .ka-art-card {
   break-inside: avoid;
   margin-bottom: 15px;
@@ -3767,40 +3797,269 @@ html[data-theme="light"] .ka-ratio-tile.active {
   margin-left: auto;
 }
 
-.ka-modal-tabs-wrap {
-  padding: 14px 22px 2px;
-  flex-shrink: 0;
-}
-
-.ka-modal-main {
-  padding: 16px 22px 22px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.ka-modal-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-top: 4px;
-}
-
 .ka-input {
-  height: 38px;
-  padding: 0 13px;
-  border-radius: var(--st-radius-md);
-  border: 1px solid var(--st-border);
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--st-border-strong);
   background: var(--st-inset);
   color: var(--st-text);
-  font-size: 13px;
+  font-size: 12.5px;
   outline: none;
   width: 100%;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, background 0.15s;
 }
 .ka-input:focus {
   border-color: var(--st-border-focus);
+}
+
+/* Update Center Modal, Confirm Dialog & Semantic Form Helpers (Zero Inline Style Soup) */
+.ka-upd-modal {
+  width: min(560px, 94vw);
+  height: auto;
+  max-height: min(620px, 88dvh);
+}
+.ka-upd-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ka-upd-ver-card {
+  padding: 13px 16px;
+  border-radius: var(--st-radius-md);
+  background: var(--st-inset);
+  border: 1px solid var(--st-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ka-upd-ver-card.is-new {
+  border-color: var(--st-ok-border);
+  background: color-mix(in srgb, var(--st-ok) 7%, var(--st-inset));
+}
+.ka-upd-ver-head {
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ka-upd-ver-lbl {
+  font-size: 12px;
+  color: var(--st-text-3);
+}
+.ka-upd-ver-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--st-text);
+  letter-spacing: -0.02em;
+}
+.ka-upd-cmd-card {
+  padding: 12px 14px;
+  border-radius: var(--st-radius-md);
+  background: var(--st-inset);
+  border: 1px solid var(--st-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ka-upd-cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 580;
+  color: var(--st-text-2);
+}
+.ka-upd-pre {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--st-card);
+  border: 1px solid var(--st-border);
+  font-size: 12px;
+  color: var(--st-text);
+  overflow-x: auto;
+}
+
+.ka-confirm-modal {
+  width: min(400px, 92vw);
+  height: auto;
+  padding: 22px;
+  gap: 14px;
+}
+.ka-confirm-title {
+  font-size: 15px;
+  font-weight: 660;
+}
+.ka-confirm-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--st-text-2);
+  line-height: 1.6;
+}
+.ka-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ka-head-badge {
+  height: 21px;
+  padding: 0 8px;
+  font-size: 10.5px;
+}
+.ka-preset-tag {
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--st-ok-soft);
+  color: var(--st-ok);
+  font-weight: 600;
+}
+.ka-preset-banner {
+  padding: 10px 13px;
+  border-radius: 13px;
+  background: var(--st-ok-soft);
+  border: 1px solid var(--st-ok-border);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--st-text-2);
+}
+.ka-label-hint {
+  font-weight: 400;
+  color: var(--st-text-3);
+}
+.ka-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--st-text-2);
+  cursor: pointer;
+}
+.ka-conn-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--st-text-3);
+  padding-top: 2px;
+}
+.ka-bridge-form-grid {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.ka-setup-rt-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.ka-setup-rt-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.ka-setup-rt-head strong {
+  font-size: 13px;
+}
+.ka-setup-rt-model {
+  font-size: 11px;
+  color: var(--st-text-3);
+}
+.ka-setup-rt-sub {
+  font-size: 11.5px;
+  color: var(--st-text-3);
+}
+.ka-setup-rt-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ka-subnote-box {
+  padding: 10px 13px;
+  border-radius: 13px;
+  background: var(--st-inset);
+  border: 1px solid var(--st-border);
+  font-size: 12px;
+  color: var(--st-text-2);
+  line-height: 1.58;
+}
+.ka-foot-hint {
+  font-size: 11.5px;
+  color: var(--st-text-3);
+}
+.ka-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ka-inline-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ka-inline-link {
+  color: var(--st-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ka-prompt-card-foot {
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ka-prompt-card-title {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ka-lightbox-bottom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ka-flex-1 {
+  flex: 1;
+}
+.ka-ml-auto {
+  margin-left: auto;
+}
+.ka-row-end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ka-min-btn {
+  min-width: 88px;
+}
+.ka-truncate-140 {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ka-xs-icon {
+  width: 16px;
+  height: 16px;
+}
+.ka-note-icon-muted {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--st-text-2);
 }
 
 .ka-lightbox {
@@ -4735,11 +4994,11 @@ html[data-theme="light"] .ka-ratio-tile.active {
 
   .ka-app:not(.is-view-agent) .ka-main {
     overflow: visible;
-    padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px));
   }
 
   .ka-app.is-view-agent .ka-main {
-    padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
     transition: padding-bottom 180ms var(--st-ease-out);
   }
 
@@ -4747,23 +5006,23 @@ html[data-theme="light"] .ka-ratio-tile.active {
     padding-bottom: 0 !important;
   }
 
-  /* Native iOS Translucent Top Navigation Bar (Single Symmetric 52px Row) */
+  /* Native iOS Translucent Top Navigation Bar (aigate 48px Slim Row) */
   .ka-navbar {
     padding-top: env(safe-area-inset-top, 0px);
-    background: rgba(23, 23, 25, 0.84);
+    background: rgba(23, 23, 25, 0.82);
     backdrop-filter: saturate(180%) blur(24px);
     -webkit-backdrop-filter: saturate(180%) blur(24px);
     border-bottom: 0.5px solid rgba(255, 255, 255, 0.10);
   }
   html[data-theme="light"] .ka-navbar {
-    background: rgba(255, 255, 255, 0.88);
+    background: rgba(255, 255, 255, 0.86);
     border-bottom-color: rgba(24, 24, 27, 0.08);
   }
   .ka-navbar-inner {
     grid-template-columns: minmax(0, 1fr) auto;
     padding: 0 14px;
     gap: 8px;
-    min-height: 52px;
+    min-height: 48px;
   }
 
   .ka-nav-center,
@@ -4867,7 +5126,7 @@ html[data-theme="light"] .ka-ratio-tile.active {
     font-weight: 560;
   }
 
-  /* Ergonomic 70px Native iOS Frosted Stacked Icon+Label Bottom Tab Bar (.ios-tabbar) */
+  /* Balanced 58px Native iOS Frosted Stacked Icon+Label Bottom Tab Bar (.ios-tabbar) */
   .ios-tabbar {
     display: block;
     position: fixed;
@@ -4875,8 +5134,8 @@ html[data-theme="light"] .ka-ratio-tile.active {
     right: 0;
     bottom: 0;
     z-index: 80;
-    padding: 7px 12px calc(9px + env(safe-area-inset-bottom, 0px));
-    background: rgba(23, 23, 25, 0.86);
+    padding: 6px 12px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: rgba(23, 23, 25, 0.84);
     backdrop-filter: saturate(180%) blur(24px);
     -webkit-backdrop-filter: saturate(180%) blur(24px);
     border-top: 0.5px solid rgba(255, 255, 255, 0.10);
@@ -4899,26 +5158,26 @@ html[data-theme="light"] .ka-ratio-tile.active {
   }
   .ios-tabbar .ka-tabs-root.variant-capsule,
   .ios-tabbar .ka-tabs-root.variant-capsule.size-sm {
-    padding: 4px;
+    padding: 3px;
     border-radius: 999px;
     gap: 2px;
   }
   .ios-tabbar .ka-tabs-root .ka-tabs-btn,
   .ios-tabbar .ka-tabs-root.size-sm .ka-tabs-btn {
-    height: 44px;
-    padding: 4px 4px;
+    height: 38px;
+    padding: 2px 4px;
     flex-direction: column;
     justify-content: center;
     align-items: center;
-    gap: 3px;
+    gap: 2px;
     font-size: 10.5px;
-    line-height: 1.15;
+    line-height: 1.1;
     font-weight: 560;
   }
   .ios-tabbar .ka-tabs-icon {
     display: inline-flex !important;
-    width: 16.5px !important;
-    height: 16.5px !important;
+    width: 15px !important;
+    height: 15px !important;
     opacity: 0.9;
   }
   .ios-tabbar .ka-tabs-btn.active {
@@ -5087,14 +5346,24 @@ html[data-theme="light"] .ka-ratio-tile.active {
     width: 100% !important;
   }
 
-  /* Natural Vertical Flow for Image & Video Studio (Controls Above, Live Stage Directly Below) */
+  /* Native Mobile Segmented Studio Flow for Image & Video (Zero Multi-Screen Vertical Scroll) */
+  .ka-mobile-studio-switch {
+    display: block;
+    width: 100%;
+  }
   .ka-workbench {
     display: flex;
     flex-direction: column;
     height: auto;
-    padding: 12px 12px 16px;
-    gap: 14px;
+    padding: 10px 12px 16px;
+    gap: 10px;
     overflow: visible;
+  }
+  .ka-workbench.is-mobile-controls .ka-stage-card {
+    display: none;
+  }
+  .ka-workbench.is-mobile-stage .ka-control-card {
+    display: none;
   }
   .ka-control-card,
   .ka-stage-card {
@@ -5108,8 +5377,26 @@ html[data-theme="light"] .ka-ratio-tile.active {
     padding: 14px 14px 10px;
   }
   .ka-control-foot {
-    padding: 10px 14px 14px;
+    position: sticky;
+    bottom: calc(58px + env(safe-area-inset-bottom, 0px));
+    z-index: 12;
+    padding: 10px 14px 12px;
     border-radius: 0 0 18px 18px;
+    background: color-mix(in srgb, var(--st-card) 92%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .ka-input {
+    height: 38px;
+    font-size: 16px;
+  }
+  .ka-select-trigger {
+    height: 38px;
+    font-size: 13.5px;
+  }
+  .ka-bridge-form-grid,
+  .ka-upd-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
   .ka-stage-head {
     height: auto;
@@ -5390,29 +5677,9 @@ html[data-theme="light"] .ka-ratio-tile.active {
   opacity: 0.85;
 }
 
-/* ==================== Project Folder Popover & Cross-Folder Picker ==================== */
-.ka-folder-panel.align-left {
-  left: 0;
-  right: auto;
-  width: min(336px, calc(100vw - 24px));
-}
-.ka-folder-trigger {
-  height: 28px;
-  padding: 0 9px;
-  font-size: 12px;
-  max-width: 172px;
-  flex-shrink: 1;
-  min-width: 0;
-}
-.ka-folder-trigger .ka-hist-trigger-label {
-  max-width: 96px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* ==================== Brand & Picker Scope Bar ==================== */
 .ka-brand-home,
-.ka-ver-pill,
-.ka-github-link {
+.ka-ver-pill {
   flex-shrink: 0;
 }
 .ka-picker-scope-bar {
@@ -5489,174 +5756,7 @@ html[data-theme="light"] .ka-ratio-tile.active {
   color: var(--st-text-2);
 }
 
-/* ==================== Built-in Precision Micro-Canvas Modal ==================== */
-.ka-canvas-modal {
-  width: min(1140px, calc(100vw - 24px));
-  max-width: 1140px;
-  height: min(86vh, 820px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.ka-canvas-body {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
-  border-top: 1px solid var(--st-border);
-  border-bottom: 1px solid var(--st-border);
-}
-.ka-canvas-tray {
-  padding: 12px;
-  border-right: 1px solid var(--st-border);
-  background: var(--st-inset);
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  min-height: 0;
-  overflow-y: auto;
-}
-.ka-canvas-tray-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  overflow-y: auto;
-  max-height: 360px;
-  padding-right: 2px;
-}
-.ka-canvas-tray-tile {
-  position: relative;
-  aspect-ratio: 1 / 1;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid var(--st-border);
-  background: var(--st-bg);
-  padding: 0;
-  cursor: pointer;
-  transition: transform 0.14s, border-color 0.14s;
-}
-.ka-canvas-tray-tile:hover {
-  transform: translateY(-1px);
-  border-color: var(--st-text-2);
-}
-.ka-canvas-tray-tile img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.ka-tray-star {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  color: #fbbf24;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
-}
-.ka-canvas-layer-box {
-  margin-top: auto;
-  padding: 10px;
-  border-radius: 10px;
-  background: var(--st-bg);
-  border: 1px solid var(--st-border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.ka-canvas-center {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--st-bg);
-}
-.ka-canvas-toolbar,
-.ka-canvas-subbar {
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--st-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.ka-canvas-viewport {
-  flex: 1;
-  min-height: 0;
-  padding: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: auto;
-  background: radial-gradient(circle at center, var(--st-inset) 0%, var(--st-bg) 100%);
-}
-.ka-canvas-board-wrap {
-  max-height: 100%;
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.32);
-  border: 1px solid var(--st-border);
-  display: flex;
-}
-.ka-canvas-el {
-  width: 100%;
-  height: 100%;
-  display: block;
-  touch-action: none;
-}
-.ka-color-dot {
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  border: 2px solid var(--st-border);
-  cursor: pointer;
-  padding: 0;
-  transition: transform 0.14s, border-color 0.14s;
-}
-.ka-color-dot.is-checker {
-  background: repeating-conic-gradient(#64748b 0% 25%, #cbd5e1 0% 50%) 50% / 10px 10px;
-}
-.ka-color-dot.active {
-  border-color: #38bdf8;
-  transform: scale(1.14);
-}
-@media (max-width: 820px) {
-  .ka-canvas-body {
-    grid-template-columns: 1fr;
-    grid-template-rows: 170px minmax(0, 1fr);
-  }
-  .ka-canvas-tray {
-    border-right: 0;
-    border-bottom: 1px solid var(--st-border);
-  }
-  .ka-canvas-tray-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    max-height: 82px;
-  }
-}
-
-/* ==================== Encrypted Server Prompt Skill Banner ==================== */
-.ka-prompt-skill-panel {
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: var(--st-inset);
-  border: 1px solid var(--st-border);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.ka-prompt-result-box {
-  padding: 12px 14px;
-  border-radius: 11px;
-  background: var(--st-bg);
-  border: 1px solid var(--st-border);
-  font-size: 12.5px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--st-text);
-}
-
-/* ==================== v1.3.1: @ Mention Popover, Live Prompt Bindings & Ordered Ref Tiles ==================== */
+/* ==================== @ Mention Popover, Live Prompt Bindings & Ordered Ref Tiles ==================== */
 .ka-mention-wrap {
   position: relative;
   display: flex;

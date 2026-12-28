@@ -13,6 +13,9 @@ export default defineConfig({
         chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash][extname]',
         manualChunks(id) {
+          if (id.includes('studioRuntime.ts') || id.includes('imageModels.ts') || id.includes('imageSizes.ts')) {
+            return 'runtime-core'
+          }
           if (id.includes('node_modules')) {
             if (id.includes('highlight.js') || id.includes('markdown-it') || id.includes('dompurify')) {
               return 'vendor-markdown'
