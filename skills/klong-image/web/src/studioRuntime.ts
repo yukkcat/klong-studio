@@ -5,6 +5,7 @@ import {
   classifyModelKind,
   imageModelProtocol,
   inferDetectedGroups,
+  isBanana3Family,
   isExactImageModel,
   isNanoBananaModel,
   modelQualityOptions,
@@ -13,6 +14,9 @@ import {
   updateDynamicModelCatalog,
   videoModelSpec,
   type CatalogModelEntry,
+  type ConnectionChatProtocol,
+  type ConnectionImageProtocol,
+  type ConnectionVideoProtocol,
 } from './imageModels'
 import {
   IMAGE_RATIOS,
@@ -160,7 +164,9 @@ type StoredConnection = {
   chat_models?: string[]
   all_models?: string[]
   detected_groups?: string[]
-  m2a_protocol?: boolean
+  image_protocol?: ConnectionImageProtocol
+  chat_protocol?: ConnectionChatProtocol
+  video_protocol?: ConnectionVideoProtocol
   is_preset?: boolean
   max_concurrency?: number
   models_synced_at: string
@@ -224,14 +230,29 @@ type PromptLibrary = {
 
 const DB_NAME = 'klong-prompt-studio'
 const DB_VERSION = 2
-const DEFAULT_BASE_URL = 'https://api.klong.lat'
-const DEFAULT_MODEL = 'gpt-image-2'
-const PROMPT_VAULT_MODEL = 'klong-prompt-pro'
+const DEFAULT_BASE_URL = 'https://api.openai.com'
+const DEFAULT_MODEL = 'gpt-image-1'
 const MAX_INPUT_IMAGES = 16
 const MAX_INPUT_BYTES = 30 * 1024 * 1024
 const INPUT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const DIRECT_SYNC_IMAGE_HOSTS = [
+  'api.openai.com',
+  'googleapis.com',
+  'api.x.ai',
+  'api.siliconflow.cn',
+  'api.siliconflow.com',
+  'openrouter.ai',
+  'api.together.xyz',
+  'api.fireworks.ai',
+]
+const YOUTUBE_URL_RE = /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/watch\?[^\s"'<>]+|youtube\.com\/shorts\/[^\s"'<>]+|youtu\.be\/[^\s"'<>]+)/gi
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+
+function isDirectSyncImageHost(baseUrl: unknown): boolean {
+  const low = String(baseUrl || '').toLowerCase()
+  return DIRECT_SYNC_IMAGE_HOSTS.some((h) => low.includes(h))
+}
 
 function nowIso() {
   return new Date().toISOString()
@@ -335,35 +356,21 @@ function normalizeGeminiImageConfig(payload: Record<string, any>, size: string) 
   return { aspect_ratio: aspectRatio, image_size: imageSize }
 }
 
-function parsePromptVaultCompletion(rawContent: string, fallbackTitle = 'AI 定制提示词') {
-  const text = String(rawContent || '').trim()
-  const blockMatch = text.match(/```(?:klong-prompt|json)\s*([\s\S]*?)```/i)
-  if (blockMatch) {
-    try {
-      const parsed = JSON.parse(blockMatch[1].trim())
-      if (plainRecord(parsed) && typeof parsed.prompt === 'string' && parsed.prompt.trim()) {
-        return {
-          title: String(parsed.title || fallbackTitle).trim(),
-          prompt: parsed.prompt.trim(),
-          aspect_ratio: String(parsed.aspect_ratio || '').trim(),
-          image_model: String(parsed.image_model || '').trim(),
-          reference_image_urls: Array.isArray(parsed.reference_image_urls)
-            ? parsed.reference_image_urls.map(String).filter((u) => /^https?:\/\//i.test(u))
-            : [],
-          explanation: text.replace(blockMatch[0], '').trim(),
-        }
-      }
-    } catch {}
+function parseExtraBodyJson(raw: unknown): Record<string, any> {
+  if (!raw) return {}
+  if (plainRecord(raw)) return { ...raw }
+  const text = String(raw).trim()
+  if (!text) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (err: any) {
+    throw new Error(`自定义扩展参数 JSON 格式有误：${err?.message || '请检查括号与引号'}`)
   }
-  const cleanPrompt = text.replace(/^```[a-z-]*\n?/i, '').replace(/\n?```$/i, '').trim()
-  return {
-    title: fallbackTitle,
-    prompt: cleanPrompt,
-    aspect_ratio: '',
-    image_model: '',
-    reference_image_urls: [] as string[],
-    explanation: '',
+  if (!plainRecord(parsed)) {
+    throw new Error('自定义扩展参数必须是 JSON 对象，例如 {"seed": 42}')
   }
+  return parsed
 }
 
 function nonnegativeInteger(value: unknown, fallback = 0) {
@@ -514,6 +521,19 @@ function geminiAuthHeaders(baseUrl: unknown, apiKey: string, extra: Record<strin
   }
 }
 
+function anthropicAuthHeaders(baseUrl: unknown, apiKey: string, extra: Record<string, string> = {}): Record<string, string> {
+  if (isPresetProxyUrl(baseUrl)) {
+    return { 'X-Klong-Preset': '1', 'anthropic-version': '2023-06-01', ...extra }
+  }
+  const urlStr = String(baseUrl || '').toLowerCase()
+  return {
+    'x-api-key': apiKey,
+    'anthropic-version': '2023-06-01',
+    ...(!urlStr.includes('anthropic.com') ? { Authorization: `Bearer ${apiKey}` } : {}),
+    ...extra,
+  }
+}
+
 function authCredentials(baseUrl: unknown): RequestCredentials {
   return isPresetProxyUrl(baseUrl) ? 'same-origin' : 'omit'
 }
@@ -597,40 +617,84 @@ type GeminiImageReference =
   | { kind: 'url'; url: string }
   | { kind: 'inline'; data: string; mimeType: string }
 
-function geminiImageReference(data: any): GeminiImageReference | null {
+function geminiImageReferences(data: any): GeminiImageReference[] {
   const candidates = Array.isArray(data?.candidates) ? data.candidates : []
   const parts = candidates.flatMap((candidate: any) => (
     Array.isArray(candidate?.content?.parts) ? candidate.content.parts : []
   ))
+  const found: GeminiImageReference[] = []
+  const seenUrls = new Set<string>()
 
-  // Tier 1: Structured file_data.file_uri or inline_data.data
   for (const part of parts) {
+    if (part?.thought) continue
     const file = part?.fileData || part?.file_data
     const url = httpUrl(file?.fileUri || file?.file_uri)
-    if (url) return { kind: 'url', url }
+    if (url && !seenUrls.has(url)) {
+      seenUrls.add(url)
+      found.push({ kind: 'url', url })
+      continue
+    }
     const inline = part?.inlineData || part?.inline_data
     if (inline?.data) {
-      return {
+      found.push({
         kind: 'inline',
         data: String(inline.data).replace(/\s+/g, ''),
         mimeType: String(inline.mimeType || inline.mime_type || 'image/png'),
+      })
+    }
+  }
+  if (found.length) return found
+
+  const markdownImage = /!\[[^\]]*\]\(\s*<?(https?:\/\/[^)\s>]+)>?\s*\)/gi
+  const bareUrl = /(https?:\/\/[^\s<>"')]+)/gi
+  for (const part of parts) {
+    if (typeof part?.text !== 'string' || !part.text.trim()) continue
+    for (const mdMatch of part.text.matchAll(markdownImage)) {
+      const mdUrl = httpUrl(mdMatch[1])
+      if (mdUrl && !seenUrls.has(mdUrl)) {
+        seenUrls.add(mdUrl)
+        found.push({ kind: 'url', url: mdUrl })
+      }
+    }
+    if (!found.length) {
+      for (const rawMatch of part.text.matchAll(bareUrl)) {
+        const rawUrl = httpUrl(rawMatch[1]?.replace(/[.,;\]]+$/, ''))
+        if (rawUrl && !seenUrls.has(rawUrl)) {
+          seenUrls.add(rawUrl)
+          found.push({ kind: 'url', url: rawUrl })
+        }
       }
     }
   }
+  return found
+}
 
-  // Tier 2 & 3: Markdown link or bare URL in text parts
-  const markdownImage = /!\[[^\]]*\]\(\s*<?(https?:\/\/[^)\s>]+)>?\s*\)/i
-  const bareUrl = /(https?:\/\/[^\s<>"')]+)/i
-  for (const part of parts) {
-    if (typeof part?.text !== 'string' || !part.text.trim()) continue
-    const mdMatch = part.text.match(markdownImage)
-    const mdUrl = httpUrl(mdMatch?.[1])
-    if (mdUrl) return { kind: 'url', url: mdUrl }
-    const rawMatch = part.text.match(bareUrl)
-    const rawUrl = httpUrl(rawMatch?.[1]?.replace(/[.,;\]]+$/, ''))
-    if (rawUrl) return { kind: 'url', url: rawUrl }
+function extractTextImageReferences(text: string): GeminiImageReference[] {
+  const out: GeminiImageReference[] = []
+  const seen = new Set<string>()
+  for (const dm of text.matchAll(/data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)/gi)) {
+    const b64 = dm[2].replace(/\s+/g, '')
+    if (b64.length > 32) {
+      out.push({ kind: 'inline', mimeType: dm[1].toLowerCase(), data: b64 })
+    }
   }
-  return null
+  for (const mm of text.matchAll(/!\[[^\]]*\]\(\s*<?(https?:\/\/[^)\s>]+)>?\s*\)/gi)) {
+    const u = httpUrl(mm[1])
+    if (u && !seen.has(u)) {
+      seen.add(u)
+      out.push({ kind: 'url', url: u })
+    }
+  }
+  if (!out.length) {
+    for (const bm of text.matchAll(/(https?:\/\/[^\s<>"')]+\.(?:png|jpe?g|webp|gif|svg)(?:\?[^\s<>"')]*)?)/gi)) {
+      const u = httpUrl(bm[1])
+      if (u && !seen.has(u)) {
+        seen.add(u)
+        out.push({ kind: 'url', url: u })
+      }
+    }
+  }
+  return out
 }
 
 function imageMimeFromBytes(bytes: Uint8Array, fallback = '') {
@@ -686,6 +750,10 @@ const STANDARD_IMAGE_RATIO_PAIRS: Array<[Exclude<ImageRatio, 'auto'>, number]> =
   ['4:5', 4 / 5],
   ['3:1', 3],
   ['1:3', 1 / 3],
+  ['4:1', 4],
+  ['1:4', 1 / 4],
+  ['8:1', 8],
+  ['1:8', 1 / 8],
 ]
 
 function nearestSupportedImageRatio(width?: number, height?: number): Exclude<ImageRatio, 'auto'> | '' {
@@ -986,7 +1054,6 @@ class BrowserRuntime implements StudioRuntime {
     if (method === 'POST' && url.pathname === '/api/projects') return this.mutateProjects(payload)
     if (method === 'GET' && url.pathname === '/api/library') return this.librarySnapshot()
     if (method === 'GET' && url.pathname === '/api/prompts') return this.promptPage(url.searchParams)
-    if (method === 'POST' && url.pathname === '/api/library/unlock') return this.unlockPromptViaChat(payload)
     if (method === 'POST' && url.pathname === '/api/refresh') return this.refreshLibrary()
     if (method === 'POST' && url.pathname === '/api/settings/test') return this.testConnection(payload)
     if (method === 'POST' && url.pathname === '/api/connections/sync-all') return this.syncAllConnections()
@@ -1024,23 +1091,28 @@ class BrowserRuntime implements StudioRuntime {
     const stored = await this.db.getAll('connections') as StoredConnection[]
     const rawCandidate = requestedBaseUrl || stored[0]?.base_url || DEFAULT_BASE_URL
     const baseUrl = isPresetProxyUrl(rawCandidate) ? DEFAULT_BASE_URL : cleanBaseUrl(rawCandidate)
+    const fallbackCatalog = () => {
+      const fallbackModels: CatalogModelEntry[] = Object.entries(BUILTIN_VIDEO_SPECS).map(([id, spec]) => ({
+        id,
+        kind: 'video',
+        protocol: 'openai-video',
+        groups: ['视频模型'],
+        endpoints: ['openai'],
+        tags: ['文生视频', '图生视频'],
+        description: spec.label,
+        video_spec: spec,
+      }))
+      return { base_url: baseUrl, fetched_at: 0, groups: {}, group_ratios: {}, models: fallbackModels, video_specs: BUILTIN_VIDEO_SPECS }
+    }
+    if ((!requestedBaseUrl && !stored.length) || isDirectSyncImageHost(baseUrl) || baseUrl.toLowerCase().includes('anthropic.com')) {
+      return fallbackCatalog()
+    }
     const cached = this.catalogCacheBySite.get(baseUrl)
     if (cached && !force && Date.now() - cached.fetched_at < 3600_000) {
       return { ...cached, video_specs: BUILTIN_VIDEO_SPECS }
     }
     try {
-      let resp: Response | null = null
-      if (baseUrl === DEFAULT_BASE_URL) {
-        try {
-          const proxyResp = await fetch('/api/klong-pricing', { credentials: 'omit', headers: { Accept: 'application/json' } })
-          if (proxyResp.ok && (proxyResp.headers.get('Content-Type') || '').toLowerCase().includes('json')) {
-            resp = proxyResp
-          }
-        } catch {}
-      }
-      if (!resp) {
-        resp = await fetch(`${baseUrl}/api/pricing`, { credentials: 'omit', headers: { Accept: 'application/json' } })
-      }
+      const resp = await fetch(`${baseUrl}/api/pricing`, { credentials: 'omit', headers: { Accept: 'application/json' } })
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       const raw = await resp.json()
       const groups: Record<string, string> = {}
@@ -1110,17 +1182,7 @@ class BrowserRuntime implements StudioRuntime {
       this.catalogCacheBySite.set(baseUrl, entry)
       return { ...entry, video_specs: BUILTIN_VIDEO_SPECS }
     } catch {
-      const fallbackModels: CatalogModelEntry[] = Object.entries(BUILTIN_VIDEO_SPECS).map(([id, spec]) => ({
-        id,
-        kind: 'video',
-        protocol: 'openai-video',
-        groups: ['视频分组'],
-        endpoints: ['openai'],
-        tags: ['文生视频', '图生视频'],
-        description: spec.label,
-        video_spec: spec,
-      }))
-      return { base_url: baseUrl, fetched_at: 0, groups: {}, group_ratios: {}, models: fallbackModels, video_specs: BUILTIN_VIDEO_SPECS }
+      return fallbackCatalog()
     }
   }
 
@@ -1184,7 +1246,9 @@ class BrowserRuntime implements StudioRuntime {
       chat_models: connection.chat_models || [],
       all_models: connection.all_models || [],
       detected_groups: connection.detected_groups || [],
-      m2a_protocol: Boolean(connection.m2a_protocol),
+      image_protocol: (connection.image_protocol || 'auto') as ConnectionImageProtocol,
+      chat_protocol: (connection.chat_protocol || 'auto') as ConnectionChatProtocol,
+      video_protocol: (connection.video_protocol || 'auto') as ConnectionVideoProtocol,
       models_synced_at: connection.models_synced_at || '',
       key_configured: configured,
       key_source: configured ? 'browser' : 'none',
@@ -1205,11 +1269,13 @@ class BrowserRuntime implements StudioRuntime {
       chat_models: preset.chat_models,
       all_models: preset.all_models,
       detected_groups: preset.detected_groups,
-      m2a_protocol: false,
+      image_protocol: 'auto' as ConnectionImageProtocol,
+      chat_protocol: 'auto' as ConnectionChatProtocol,
+      video_protocol: 'auto' as ConnectionVideoProtocol,
       models_synced_at: preset.models_synced_at,
       key_configured: preset.all_models.length > 0 || true,
       key_source: 'preset',
-      key_hint: '官方内置',
+      key_hint: '内置通道',
       persistent_secret_storage: true,
       readonly: true,
       is_preset: true,
@@ -1378,7 +1444,10 @@ class BrowserRuntime implements StudioRuntime {
     const fallback = {
       id: '', name: '未配置', base_url: DEFAULT_BASE_URL, default_model: DEFAULT_MODEL,
       models: [], video_models: [], chat_models: [], all_models: [], detected_groups: [],
-      m2a_protocol: false, models_synced_at: '', key_configured: false, key_source: 'none', key_hint: '',
+      image_protocol: 'auto' as ConnectionImageProtocol,
+      chat_protocol: 'auto' as ConnectionChatProtocol,
+      video_protocol: 'auto' as ConnectionVideoProtocol,
+      models_synced_at: '', key_configured: false, key_source: 'none', key_hint: '',
       persistent_secret_storage: true, readonly: false,
     }
     const active = connections.find((connection) => connection.id === activeId) || fallback
@@ -1429,6 +1498,12 @@ class BrowserRuntime implements StudioRuntime {
     const defaultModel = String(payload.default_model || current?.default_model || DEFAULT_MODEL).trim()
     if (!defaultModel || defaultModel.length > 120) throw new Error('默认模型不能为空且不能超过 120 个字符')
     const uniq = (v: unknown, fb: string[] = []) => Array.isArray(v) ? [...new Set(v.map(String).filter(Boolean))] : fb
+    const allowedImageProtos = new Set<ConnectionImageProtocol>(['auto', 'async-tasks', 'openai-images', 'gemini-native', 'openai-chat', 'openai-responses'])
+    const allowedChatProtos = new Set<ConnectionChatProtocol>(['auto', 'openai-chat', 'openai-responses', 'gemini-native', 'anthropic-messages'])
+    const allowedVideoProtos = new Set<ConnectionVideoProtocol>(['auto', 'openai-videos', 'gemini-predict'])
+    const reqImgProto = String(payload.image_protocol ?? current?.image_protocol ?? 'auto').toLowerCase() as ConnectionImageProtocol
+    const reqChatProto = String(payload.chat_protocol ?? current?.chat_protocol ?? 'auto').toLowerCase() as ConnectionChatProtocol
+    const reqVidProto = String(payload.video_protocol ?? current?.video_protocol ?? 'auto').toLowerCase() as ConnectionVideoProtocol
     const record: StoredConnection = {
       id: current?.id || randomId().slice(0, 12),
       name,
@@ -1439,7 +1514,9 @@ class BrowserRuntime implements StudioRuntime {
       chat_models: uniq(payload.chat_models, current?.chat_models || []),
       all_models: uniq(payload.all_models, current?.all_models || []),
       detected_groups: uniq(payload.detected_groups, current?.detected_groups || []),
-      m2a_protocol: 'm2a_protocol' in payload ? Boolean(payload.m2a_protocol) : Boolean(current?.m2a_protocol),
+      image_protocol: allowedImageProtos.has(reqImgProto) ? reqImgProto : 'auto',
+      chat_protocol: allowedChatProtos.has(reqChatProto) ? reqChatProto : 'auto',
+      video_protocol: allowedVideoProtos.has(reqVidProto) ? reqVidProto : 'auto',
       models_synced_at: Array.isArray(payload.models) || Array.isArray(payload.all_models) ? nowIso() : current?.models_synced_at || '',
       key_hint: current?.key_hint || '',
       key_cipher: current?.key_cipher,
@@ -1490,11 +1567,13 @@ class BrowserRuntime implements StudioRuntime {
       chat_models: preset.chat_models,
       all_models: preset.all_models,
       detected_groups: preset.detected_groups,
-      m2a_protocol: false,
+      image_protocol: 'auto',
+      chat_protocol: 'auto',
+      video_protocol: 'auto',
       is_preset: true,
       max_concurrency: preset.max_concurrency,
       models_synced_at: preset.models_synced_at,
-      key_hint: '官方内置',
+      key_hint: '内置通道',
       created_at: '',
     }
   }
@@ -1539,15 +1618,45 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async fetchModelsBundle(baseUrl: string, apiKey: string, allowedPatterns: string[] = []) {
-    await this.catalogSnapshot(false)
-    const response = await fetch(apiUrl(baseUrl, '/v1/models'), {
-      headers: authHeaders(baseUrl, apiKey, { Accept: 'application/json' }),
-      credentials: authCredentials(baseUrl),
-    })
-    if (!response.ok) throw await responseError(response)
-    const data = await response.json()
-    const raw = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : null
-    if (!raw) throw new Error('模型接口响应中没有模型数组')
+    await this.catalogSnapshot(false, baseUrl).catch(() => null)
+    const lowerUrl = String(baseUrl || '').toLowerCase()
+    const isPreset = isPresetProxyUrl(baseUrl)
+    const candidates: Array<{ url: string; headers: Record<string, string> }> = []
+    if (!isPreset && lowerUrl.includes('googleapis.com')) {
+      candidates.push({ url: apiUrl(baseUrl, '/v1beta/models?pageSize=200'), headers: geminiAuthHeaders(baseUrl, apiKey, { Accept: 'application/json' }) })
+      candidates.push({ url: apiUrl(baseUrl, '/v1/models'), headers: authHeaders(baseUrl, apiKey, { Accept: 'application/json' }) })
+    } else if (!isPreset && lowerUrl.includes('anthropic.com')) {
+      candidates.push({ url: apiUrl(baseUrl, '/v1/models'), headers: anthropicAuthHeaders(baseUrl, apiKey, { Accept: 'application/json' }) })
+    } else {
+      candidates.push({ url: apiUrl(baseUrl, '/v1/models'), headers: authHeaders(baseUrl, apiKey, { Accept: 'application/json' }) })
+      if (!isPreset) {
+        candidates.push({ url: apiUrl(baseUrl, '/v1beta/models?pageSize=200'), headers: geminiAuthHeaders(baseUrl, apiKey, { Accept: 'application/json' }) })
+        candidates.push({ url: apiUrl(baseUrl, '/v1/models'), headers: anthropicAuthHeaders(baseUrl, apiKey, { Accept: 'application/json' }) })
+      }
+    }
+    let raw: any[] | null = null
+    let lastError: Error | null = null
+    for (const cand of candidates) {
+      try {
+        const response = await fetch(cand.url, {
+          headers: cand.headers,
+          credentials: authCredentials(baseUrl),
+        })
+        if (!response.ok) {
+          lastError = await responseError(response)
+          continue
+        }
+        const data = await response.json()
+        const arr = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : null
+        if (arr) {
+          raw = arr
+          break
+        }
+      } catch (err: any) {
+        lastError = err instanceof Error ? err : new Error(String(err))
+      }
+    }
+    if (!raw) throw lastError || new Error('模型接口响应中没有模型数组')
     const filtered = allowedPatterns.length
       ? raw.filter((item: any) => {
           const mid = String(typeof item === 'string' ? item : (item?.id || String(item?.name || '').replace(/^models\//i, '') || '')).trim()
@@ -1743,12 +1852,8 @@ class BrowserRuntime implements StudioRuntime {
     if (!response.ok) throw new Error(`提示词橱窗加载失败：HTTP ${response.status}`)
     const data = await response.json()
     if (!Array.isArray(data.items) || !Array.isArray(data.sources)) throw new Error('提示词橱窗格式不正确')
-    const unlockedMap = (await this.db.get('settings', 'unlocked-prompts-v1') as Record<string, string> | undefined) || {}
     for (const item of data.items) {
-      if (item?.id && unlockedMap[item.id]) {
-        item.prompt = unlockedMap[item.id]
-        item.locked = false
-      }
+      if (item) item.locked = false
     }
     this.promptLibrary = data
     return data as PromptLibrary
@@ -1761,9 +1866,8 @@ class BrowserRuntime implements StudioRuntime {
       syncing: false,
       synced_at: library.synced_at,
       prompt_count: library.items.length,
-      encrypted_vault: true,
-      skill_model: PROMPT_VAULT_MODEL,
-      registry_revision: library.registry?.revision || 'vault-v1',
+      encrypted_vault: false,
+      registry_revision: library.registry?.revision || 'open-v2',
       registry_generated_at: library.registry?.generated_at || '',
     }
   }
@@ -1800,111 +1904,7 @@ class BrowserRuntime implements StudioRuntime {
     })
     return {
       items: items.slice(offset, offset + limit), total: items.length, offset, limit,
-      has_more: offset + limit < items.length, categories, encrypted_vault: true,
-    }
-  }
-
-  private async unlockPromptViaChat(payload: Record<string, any>) {
-    const itemId = String(payload.item_id || '').trim()
-    const query = String(payload.query || '').trim()
-    const customTwist = String(payload.custom_twist || '').trim()
-    const mediaType = String(payload.media_type || 'image') === 'video' ? 'video' : 'image'
-    if (!itemId && !query) throw new Error('请选择一个提示词卡片或输入创作需求')
-
-    const unlockedMap = (await this.db.get('settings', 'unlocked-prompts-v1') as Record<string, string> | undefined) || {}
-    if (itemId && !customTwist && unlockedMap[itemId]) {
-      const lib = await this.loadPromptLibrary()
-      const hit = lib.items.find((x) => x.id === itemId)
-      return {
-        ok: true,
-        cached: true,
-        item_id: itemId,
-        title: hit?.title || '已解锁提示词',
-        prompt: unlockedMap[itemId],
-        aspect_ratio: '',
-        image_model: hit?.image_model || '',
-        reference_image_urls: [],
-        explanation: '已在本地会话解锁缓存，本次免重复扣费。',
-        model_used: PROMPT_VAULT_MODEL,
-      }
-    }
-
-    const { connection, apiKey } = await this.resolveConnection(payload.connection_id, PROMPT_VAULT_MODEL)
-    const fallbackChatModel = connection.chat_models?.[0] || 'gpt-6-astra'
-    const lib = await this.loadPromptLibrary().catch(() => null)
-    const cardMeta = itemId && lib ? lib.items.find((x) => x.id === itemId) : null
-
-    const userInstruction = itemId
-      ? [
-          `[PROMPT_ID:${itemId}]`,
-          cardMeta?.title ? `参考卡片标题：${cardMeta.title}` : '',
-          cardMeta?.category ? `风格分类：${cardMeta.category} / ${cardMeta.sub_category || ''}` : '',
-          `目标载体：${mediaType === 'video' ? '视频运镜与画面提示词' : '高精度图像生成提示词'}`,
-          customTwist ? `定制改写需求：${customTwist}` : '请解锁并返回该卡片的完整专业提示词。',
-        ].filter(Boolean).join('\n')
-      : [
-          `[PROMPT_SKILL_SEARCH]`,
-          `目标载体：${mediaType === 'video' ? '视频生成（含主体动作、景别推拉摇移与光影）' : '图像生成（含构图、材质、光影与细节）'}`,
-          `创作意图：${query}`,
-          customTwist ? `补充要求：${customTwist}` : '',
-        ].filter(Boolean).join('\n')
-
-    const callModel = async (targetModel: string) => {
-      const res = await fetch(apiUrl(connection.base_url, '/v1/chat/completions'), {
-        method: 'POST',
-        headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
-        credentials: authCredentials(connection.base_url),
-        body: JSON.stringify({
-          model: targetModel,
-          stream: false,
-          temperature: 0.4,
-          messages: [
-            {
-              role: 'system',
-              content: '你是小恐龙加密提示词库 Skill 引擎。请直接输出可直接用于 AI 生图/生视频的高质量完整提示词，并在末尾附带 ```klong-prompt {"title":"...","prompt":"...","aspect_ratio":"1:1"} ``` 结构块。严禁批量导出词库。',
-            },
-            { role: 'user', content: userInstruction },
-          ],
-        }),
-      })
-      if (!res.ok) throw await responseError(res)
-      return res.json()
-    }
-
-    let respData: any
-    let usedModel = PROMPT_VAULT_MODEL
-    try {
-      respData = await callModel(PROMPT_VAULT_MODEL)
-    } catch (firstErr: any) {
-      if (fallbackChatModel && fallbackChatModel.toLowerCase() !== PROMPT_VAULT_MODEL) {
-        usedModel = fallbackChatModel
-        respData = await callModel(fallbackChatModel)
-      } else {
-        throw firstErr
-      }
-    }
-
-    const rawText = String(respData?.choices?.[0]?.message?.content || '').trim()
-    if (!rawText) throw new Error('提示词服务未返回有效内容')
-    const extracted = parsePromptVaultCompletion(rawText, cardMeta?.title || 'AI 定制提示词')
-
-    if (itemId && !customTwist && extracted.prompt) {
-      unlockedMap[itemId] = extracted.prompt
-      await this.db.put('settings', unlockedMap, 'unlocked-prompts-v1').catch(() => null)
-      if (cardMeta) {
-        cardMeta.prompt = extracted.prompt
-        cardMeta.locked = false
-      }
-    }
-
-    return {
-      ok: true,
-      cached: false,
-      item_id: itemId,
-      ...extracted,
-      model_used: usedModel,
-      connection_name: connection.name,
-      usage: respData?.usage || null,
+      has_more: offset + limit < items.length, categories, encrypted_vault: false,
     }
   }
 
@@ -2076,19 +2076,29 @@ class BrowserRuntime implements StudioRuntime {
 
   private async uploadGalleryImage(payload: Record<string, any>) {
     const dataUrl = String(payload.data_url || '').trim()
-    if (!dataUrl.startsWith('data:image/')) throw new Error('仅支持上传 PNG、JPEG 或 WebP 图片')
+    const isVideo = dataUrl.startsWith('data:video/')
+    if (!dataUrl.startsWith('data:image/') && !isVideo) {
+      throw new Error('仅支持上传 PNG、JPEG、WebP 图片或 MP4 / WebM / MOV 视频')
+    }
     const resp = await fetch(dataUrl)
-    const blob = await ensureTypedImageBlob(await resp.blob())
-    const dimensions = await imageDimensions(blob)
+    const rawBlob = await resp.blob()
+    const maxBytes = isVideo ? 64 * 1024 * 1024 : MAX_INPUT_BYTES
+    if (!rawBlob.size || rawBlob.size > maxBytes) {
+      throw new Error(`上传文件不能为空且不能超过 ${Math.round(maxBytes / 1024 / 1024)} MiB`)
+    }
+    const blob = isVideo ? rawBlob : await ensureTypedImageBlob(rawBlob)
+    const dimensions = isVideo ? {} : await imageDimensions(blob)
     const id = randomId()
-    const ext = blob.type === 'image/webp' ? '.webp' : blob.type === 'image/jpeg' ? '.jpg' : '.png'
+    const ext = isVideo
+      ? (blob.type.includes('webm') ? '.webm' : blob.type.includes('quicktime') ? '.mov' : '.mp4')
+      : (blob.type === 'image/webp' ? '.webp' : blob.type === 'image/jpeg' ? '.jpg' : '.png')
     const rawName = String(payload.name || 'reference').replace(/\.[^.]+$/, '').slice(0, 40) || 'reference'
     const name = `${rawName}-${id.slice(0, 6)}${ext}`
     const createdAt = nowIso()
     const projectId = String(payload.project_id || await this.activeProjectId() || 'default')
     const record: StoredImage = {
       id,
-      media_type: 'image',
+      media_type: isVideo ? 'video' : 'image',
       project_id: projectId,
       starred: false,
       name,
@@ -2110,7 +2120,7 @@ class BrowserRuntime implements StudioRuntime {
     }
     return {
       id,
-      media_type: 'image',
+      media_type: isVideo ? 'video' : 'image',
       project_id: projectId,
       starred: false,
       name,
@@ -2183,19 +2193,29 @@ class BrowserRuntime implements StudioRuntime {
   private async failInterruptedJobs() {
     const jobs = await this.db.getAll('jobs') as Array<Record<string, any>>
     const interrupted = jobs.filter((job) => ['queued', 'running'].includes(job.status))
+    const resumable: Array<Record<string, any>> = []
     if (interrupted.length) {
       const transaction = this.db.transaction('jobs', 'readwrite')
       for (const job of interrupted) {
+        const remoteId = String(job.remote_task_id || '').trim()
+        if (remoteId && (job.media_type === 'video' || job.protocol === 'async-tasks')) {
+          resumable.push(job)
+          continue
+        }
         const completedAt = nowIso()
         transaction.store.put({
           ...job,
           status: 'failed',
           updated_at: completedAt,
           completed_at: completedAt,
-          error: '页面在任务完成前关闭，浏览器无法继续后台生成。',
+          error: '页面在同步请求完成前关闭；建议使用异步任务接口以支持刷新续传。',
         })
       }
       await transaction.done
+    }
+    for (const rJob of resumable) {
+      this.activeJobs.add(String(rJob.id))
+      void this.resumeRemoteAsyncJob(rJob).finally(() => this.activeJobs.delete(String(rJob.id)))
     }
 
     const sessions = await this.db.getAll('agent_sessions') as Array<Record<string, any>>
@@ -2342,12 +2362,17 @@ class BrowserRuntime implements StudioRuntime {
 
   private async createJob(payload: Record<string, any>): Promise<Record<string, any>> {
     const requestedKind = String(payload.media_type || '').toLowerCase()
-    const model = String(payload.model || (requestedKind === 'video' ? 'seedance2.5' : DEFAULT_MODEL)).trim()
+    const model = String(payload.model || (requestedKind === 'video' ? 'seedance2.6-flash' : DEFAULT_MODEL)).trim()
     const isVideo = requestedKind === 'video' || classifyModelKind(model) === 'video'
     if (isVideo) return this.createVideoJob(payload, model)
 
-    const prompt = String(payload.prompt || '').trim()
-    if (!prompt || prompt.length > 100_000) throw new Error('提示词不能为空且不能超过 100,000 个字符')
+    const taskFlag = String(payload.task || '').trim().toLowerCase()
+    const isUpscaleImage = taskFlag === 'upscale'
+    const prompt = isUpscaleImage ? '' : String(payload.prompt || '').trim()
+    if ((!prompt && !isUpscaleImage) || prompt.length > 100_000) {
+      throw new Error('提示词不能为空且不能超过 100,000 个字符')
+    }
+    const extraBody = parseExtraBodyJson(payload.extra_body)
     const { connection } = await this.resolveConnection(payload.connection_id, model)
     if (connection.is_preset) {
       await this.assertPresetConcurrencyAllowed()
@@ -2359,21 +2384,27 @@ class BrowserRuntime implements StudioRuntime {
     }
     const count = connection.is_preset ? Math.min(rawCount, 2) : rawCount
     const concurrency = connection.is_preset ? 1 : Math.min(rawConcurrency, count)
-    const m2a = payload.protocol === 'm2a' || Boolean(connection.m2a_protocol)
-    const modelProtocol = m2a ? 'm2a' : imageModelProtocol(model)
-    if (!modelProtocol) throw new Error(`${model} 不是可识别的图片模型`)
+    const reqProto = String(payload.protocol || connection.image_protocol || 'auto').trim().toLowerCase()
+    const modelProtocol = reqProto === 'openai'
+      ? 'openai-images'
+      : reqProto === 'gemini'
+        ? 'gemini-native'
+        : (['auto', 'async-tasks', 'openai-images', 'gemini-native', 'openai-chat', 'openai-responses'].includes(reqProto) ? reqProto : 'auto')
     const quality = String(payload.quality || '')
     const supportedQualities = modelQualityOptions(model)
-    if (quality && supportedQualities.length && !supportedQualities.includes(quality as any)) throw new Error(`${model} 不支持 quality=${quality}`)
+    if (quality && quality !== 'auto' && supportedQualities.length && !supportedQualities.includes(quality as any)) {
+      throw new Error(`${model} 不支持 quality=${quality}`)
+    }
     const requestedSize = String(payload.size || '')
-    const size = isExactImageModel(model) || modelProtocol === 'gemini'
+    const nativeHint = imageModelProtocol(model)
+    const size = isExactImageModel(model) || nativeHint === 'gemini' || modelProtocol === 'gemini-native'
       ? requestedSize
       : isNanoBananaModel(model)
         ? normalizeNanoBananaSize(requestedSize)
         : constrainImageSizeValue(requestedSize)
-    const geminiImageConfig = modelProtocol === 'gemini' || modelProtocol === 'm2a'
-      ? normalizeGeminiImageConfig(payload, size)
-      : { aspect_ratio: '', image_size: '' }
+    const geminiImageConfig = isUpscaleImage
+      ? { aspect_ratio: '', image_size: normalizeGeminiImageConfig(payload, size).image_size || '4K' }
+      : normalizeGeminiImageConfig(payload, size)
     const continueJobId = String(payload.continue_job_id || '').trim()
     const previousJob = continueJobId ? await this.db.get('jobs', continueJobId) as Record<string, any> | undefined : undefined
     const inputImages = normalizeInputImages(payload)
@@ -2439,15 +2470,35 @@ class BrowserRuntime implements StudioRuntime {
     const normalizedInputDataUrls = inputImages.length
       ? inputImages
       : (inputImageBlobs.length ? await Promise.all(inputImageBlobs.map((b) => this.blobToDataUrl(b))) : [])
+    const extraInputVideoDataUrls: string[] = []
+    if (Array.isArray(payload.input_videos)) {
+      for (const v of payload.input_videos.slice(0, 2)) {
+        const s = String(v || '').trim()
+        if (s) extraInputVideoDataUrls.push(s)
+      }
+    } else if (payload.input_video) {
+      extraInputVideoDataUrls.push(String(payload.input_video).trim())
+    }
+    if (Array.isArray(payload.reference_video_asset_ids)) {
+      for (const vaid of payload.reference_video_asset_ids.slice(0, 2)) {
+        const vRec = await this.db.get('images', String(vaid)) as StoredImage | undefined
+        if (vRec?.media_type === 'video' && vRec.blob && vRec.blob.size <= 35 * 1024 * 1024) {
+          extraInputVideoDataUrls.push(await this.blobToDataUrl(vRec.blob))
+        }
+      }
+    }
     const normalizedPayload: Record<string, any> = {
       ...payload,
+      prompt,
       protocol: modelProtocol,
-      size: modelProtocol === 'gemini' ? '' : size,
+      size: modelProtocol === 'gemini-native' ? '' : size,
       ...geminiImageConfig,
-      submitted_aspect_ratio: submittedAspectRatio,
+      submitted_aspect_ratio: isUpscaleImage ? '' : submittedAspectRatio,
       submitted_image_size: submittedImageSize,
       input_images: normalizedInputDataUrls,
       input_image_blobs: inputImageBlobs,
+      input_videos: extraInputVideoDataUrls,
+      _extra_body: extraBody,
     }
     delete normalizedPayload.input_image
     const { result: previousResult, batches: previousBatches } = continuationState(previousJob)
@@ -2519,6 +2570,8 @@ class BrowserRuntime implements StudioRuntime {
     refVideos: string[]
     refAudios: string[]
     lastFrame: string
+    drivingAudio?: string
+    extraBody?: Record<string, any>
     grokRefMode?: string
     style?: number
     seed?: number | null
@@ -2529,22 +2582,24 @@ class BrowserRuntime implements StudioRuntime {
     const spec = videoModelSpec(opts.model)
     const lowerModel = String(opts.model || '').trim().toLowerCase()
     const isSeedance = lowerModel.startsWith('seedance')
-    const isKling = lowerModel === 'kling-4.5'
-    const isHappyWan = lowerModel === 'happywan' || lowerModel === 'happywan-fixed'
-    const isMuse = lowerModel === 'muse-video'
+    const isKling = lowerModel.startsWith('kling')
+    const isHappyWan = lowerModel.startsWith('happywan')
+    const isMuse = lowerModel.startsWith('muse')
+    const isMiniMax = lowerModel.startsWith('minimax')
     const isUpscale = opts.model === '视频超分' || spec.modes?.[0] === 'upscale'
     const draftTaskId = String(opts.draftTaskId || '').trim()
 
     if (draftTaskId) {
       if (!isKling || !draftTaskId.startsWith('kd_')) {
-        throw new Error('样片一键转 1080P 正片仅支持 kling-4.5 且需传入有效的 draft_task_id（以 kd_ 开头）')
+        throw new Error('样片一键转 1080P 正片仅支持 Kling 系列且需传入有效的 draft_task_id（以 kd_ 开头）')
       }
       return {
         body: {
-          model: 'kling-4.5',
+          model: opts.model,
           draft_task_id: draftTaskId,
           resolution: '1080p',
           return_last_frame: true,
+          ...(opts.extraBody || {}),
         },
         effectiveRes: '1080p',
         effectiveRatio: opts.aspectRatio || '16:9',
@@ -2555,6 +2610,7 @@ class BrowserRuntime implements StudioRuntime {
     const refImages = opts.refImages || []
     const refVideos = opts.refVideos || []
     const refAudios = opts.refAudios || []
+    const drivingAudio = spec.supports_driving_audio ? String(opts.drivingAudio || '').trim() : ''
     const safeLastFrame = spec.supports_last_frame ? String(opts.lastFrame || '').trim() : ''
 
     if (isUpscale) {
@@ -2562,7 +2618,7 @@ class BrowserRuntime implements StudioRuntime {
         throw new Error('视频超分模式请选择或上传 1 段待超分视频（最大 200 MB）')
       }
       return {
-        body: { model: opts.model },
+        body: { model: opts.model, ...(opts.extraBody || {}) },
         effectiveRes: '2x',
         effectiveRatio: opts.aspectRatio || '16:9',
         effectiveMode: 'upscale',
@@ -2572,7 +2628,7 @@ class BrowserRuntime implements StudioRuntime {
     const supportedModes = Array.isArray(spec.modes) && spec.modes.length ? spec.modes : ['generate']
     const requestedMode = String(opts.taskMode || 'generate').trim().toLowerCase() || 'generate'
     if (requestedMode !== 'generate' && !supportedModes.includes(requestedMode)) {
-      throw new Error(`模型 ${opts.model} 不支持 ${requestedMode} 模式（仅支持 ${supportedModes.join(' / ')}）`)
+      throw new Error(`模型 ${opts.model} 不支持 ${requestedMode} 模式（支持 ${supportedModes.join(' / ')}）`)
     }
     const effTaskMode = supportedModes.includes(requestedMode) ? requestedMode : 'generate'
 
@@ -2582,10 +2638,10 @@ class BrowserRuntime implements StudioRuntime {
     const maxTotal = spec.max_total_references ?? 20
 
     if (refVideos.length && !spec.supports_reference_videos) {
-      throw new Error(`模型 ${opts.model} 不支持参考视频（请改用 Seedance 系列、PixVerse V7、HappyWan、Wan 3.0 或 Muse 2.0）`)
+      throw new Error(`模型 ${opts.model} 当前规格未启用参考视频`)
     }
     if (refAudios.length && !spec.supports_reference_audios) {
-      throw new Error(`模型 ${opts.model} 不支持参考音频（请改用 Seedance 系列、PixVerse V7、HappyWan、Wan 3.0、Muse 2.0、MAGI-2 或 MiniMax H3）`)
+      throw new Error(`模型 ${opts.model} 当前规格未启用参考音频`)
     }
     if (maxImgs && refImages.length > maxImgs) {
       throw new Error(`模型 ${opts.model} 最多支持 ${maxImgs} 张参考图片（当前传入 ${refImages.length} 张）`)
@@ -2611,7 +2667,7 @@ class BrowserRuntime implements StudioRuntime {
     let effectiveRes = String(opts.resolution || spec.resolutions?.[0] || '720p').toLowerCase()
     let effectiveRatio = String(opts.aspectRatio || spec.ratios?.[0] || '16:9')
 
-    if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
+    if ((isSeedance || isHappyWan) && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
       if (safeLastFrame) {
         throw new Error('视频编辑与续拍延长模式不支持同时设置尾帧')
       }
@@ -2621,7 +2677,7 @@ class BrowserRuntime implements StudioRuntime {
         }
       } else {
         if (refVideos.length !== 1 || refImages.length || refAudios.length) {
-          throw new Error(`模型 ${opts.model} 视频编辑与续拍延长模式仅支持传入 1 段源视频，不可混传图片或音频（如需多模态混合编辑或 1080P/4K 编辑请改用 seedance2.6 / seedance2.6-flash）`)
+          throw new Error(`模型 ${opts.model} 视频编辑与续拍延长模式仅支持传入 1 段源视频，不可混传图片或音频`)
         }
       }
       if (spec.cap_ref_video_res_720p && (effectiveRes === '1080p' || effectiveRes === '4k')) {
@@ -2633,11 +2689,11 @@ class BrowserRuntime implements StudioRuntime {
 
     if (isMuse && effTaskMode === 'extend') {
       if (refVideos.length !== 1 || refImages.length || refAudios.length || safeLastFrame) {
-        throw new Error('Muse 2.0 续拍延长（extend）模式请传入 1 段续写源视频，不要混传其他素材')
+        throw new Error('Muse 续拍延长（extend）模式请传入 1 段续写源视频，不要混传其他素材')
       }
     }
 
-    const isGrok = lowerModel === 'grok-imagine-video-1.5'
+    const isGrok = lowerModel.startsWith('grok-imagine-video')
     const grokRefMode = String(opts.grokRefMode || 'auto').toLowerCase()
     const grokSingleFirst = isGrok && refImages.length === 1 && !safeLastFrame && grokRefMode !== 'reference'
     if (isGrok && effectiveRes === '1080p' && (safeLastFrame || refImages.length > 1 || (refImages.length === 1 && grokRefMode === 'reference'))) {
@@ -2649,8 +2705,8 @@ class BrowserRuntime implements StudioRuntime {
     }
 
     const cleanPrompt = String(opts.prompt || '').trim()
-    if (!cleanPrompt && !grokSingleFirst) {
-      throw new Error('请输入视频提示词（仅 grok-imagine-video-1.5 单张首帧模式可省略提示词）')
+    if (!cleanPrompt && !grokSingleFirst && !Object.keys(opts.extraBody || {}).length) {
+      throw new Error('请输入视频提示词')
     }
 
     const hasValidSeed = opts.seed !== undefined && opts.seed !== null && Number.isInteger(Number(opts.seed)) && Number(opts.seed) >= 0 && Number(opts.seed) <= 2147483647
@@ -2662,6 +2718,14 @@ class BrowserRuntime implements StudioRuntime {
       resolution: effectiveRes,
       aspect_ratio: effectiveRatio,
     }
+    const finalize = (mode: string) => {
+      if (opts.extraBody && Object.keys(opts.extraBody).length) {
+        for (const [k, v] of Object.entries(opts.extraBody)) {
+          if (k !== 'model' && v !== undefined) body[k] = v
+        }
+      }
+      return { body, effectiveRes, effectiveRatio, effectiveMode: mode }
+    }
 
     if (isKling) {
       if (effectiveRes === '480p') {
@@ -2670,15 +2734,17 @@ class BrowserRuntime implements StudioRuntime {
       body.generate_audio = opts.generateAudio !== false
       body.return_last_frame = true
       if (safeLastFrame && refImages.length !== 1) {
-        throw new Error('可灵 Kling 4.5 使用尾帧（last_frame）过渡时，必须同时传入 1 张首帧图片')
+        throw new Error('Kling 使用尾帧（last_frame）过渡时，必须同时传入 1 张首帧图片')
       }
       if (refImages.length === 1) {
         body.first_frame = refImages[0]
+      } else if (refImages.length > 1) {
+        body.reference_images = refImages
       }
       if (safeLastFrame) {
         body.last_frame = safeLastFrame
       }
-      return { body, effectiveRes, effectiveRatio, effectiveMode: (refImages.length || safeLastFrame) ? 'image-to-video' : 'text-to-video' }
+      return finalize((refImages.length || safeLastFrame) ? 'image-to-video' : 'text-to-video')
     }
 
     if (isMuse) {
@@ -2686,15 +2752,15 @@ class BrowserRuntime implements StudioRuntime {
       if (hasValidSeed) body.seed = Number(opts.seed)
       if (effTaskMode === 'extend') {
         body.previous_video = refVideos[0]
-        return { body, effectiveRes, effectiveRatio, effectiveMode: 'extend' }
+        return finalize('extend')
       }
       if (safeLastFrame) {
         if (refVideos.length || refAudios.length || refImages.length !== 1) {
-          throw new Error('Muse 2.0 首尾帧过渡模式请传入 1 张首帧图片 + 1 张尾帧图片，不要混传参考视频或音频')
+          throw new Error('Muse 首尾帧过渡模式请传入 1 张首帧图片 + 1 张尾帧图片，不要混传参考视频或音频')
         }
         body.first_frame = refImages[0]
         body.last_frame = safeLastFrame
-        return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
+        return finalize('image-to-video')
       }
       if (refImages.length) body.reference_images = refImages
       if (refVideos.length) body.reference_videos = refVideos
@@ -2706,23 +2772,31 @@ class BrowserRuntime implements StudioRuntime {
           : refImages.length
             ? 'image-to-video'
             : 'text-to-video'
-      return { body, effectiveRes, effectiveRatio, effectiveMode }
+      return finalize(effectiveMode)
     }
 
-    if (lowerModel === 'minimax-h3') {
+    if (isMiniMax) {
       const st = Number(opts.style || 0)
       if (st >= 1 && st <= 4) body.style = st
       if (hasValidSeed) body.seed = Number(opts.seed)
-      if (refImages.length) body.reference_images = refImages
+      if (drivingAudio) body.driving_audio = drivingAudio
+      if (safeLastFrame) {
+        body.last_frame = safeLastFrame
+        if (refImages.length >= 1) body.first_frame = refImages[0]
+        if (refImages.length > 1) body.reference_images = refImages.slice(1)
+      } else if (refImages.length) {
+        body.reference_images = refImages
+      }
+      if (refVideos.length) body.reference_videos = refVideos
       if (refAudios.length) body.reference_audios = refAudios
-      const effectiveMode = (refImages.length && refAudios.length)
+      const effectiveMode = (refVideos.length || drivingAudio || (refImages.length && refAudios.length))
         ? 'reference-to-video'
         : refAudios.length
           ? 'audio-to-video'
-          : refImages.length
+          : (refImages.length || safeLastFrame)
             ? 'image-to-video'
             : 'text-to-video'
-      return { body, effectiveRes, effectiveRatio, effectiveMode }
+      return finalize(effectiveMode)
     }
 
     if (isGrok) {
@@ -2739,10 +2813,10 @@ class BrowserRuntime implements StudioRuntime {
       } else if (refImages.length) {
         body.reference_images = refImages
       }
-      return { body, effectiveRes, effectiveRatio, effectiveMode: (refImages.length || safeLastFrame) ? 'image-to-video' : 'text-to-video' }
+      return finalize((refImages.length || safeLastFrame) ? 'image-to-video' : 'text-to-video')
     }
 
-    if (isSeedance) {
+    if (isSeedance || isHappyWan) {
       if (spec.supports_audio_toggle && opts.generateAudio === false) {
         body.generate_audio = false
       }
@@ -2756,41 +2830,40 @@ class BrowserRuntime implements StudioRuntime {
           ...refVideos.map((source) => ({ type: 'video', role: 'reference', source })),
           ...refAudios.map((source) => ({ type: 'audio', role: 'reference', source })),
         ]
-        return { body, effectiveRes, effectiveRatio, effectiveMode: effTaskMode }
+        return finalize(effTaskMode)
       }
       if (safeLastFrame) {
         if (refVideos.length || refAudios.length) {
-          throw new Error('Seedance 首尾帧过渡控制不能同时混传参考视频或参考音频')
+          throw new Error(`${opts.model} 首尾帧过渡控制不能同时混传参考视频或参考音频`)
         }
         if (refImages.length !== 1) {
-          throw new Error('Seedance 使用尾帧（last_frame）过渡控制时，必须同时传入 1 张首帧图片')
+          throw new Error(`${opts.model} 使用尾帧（last_frame）过渡控制时，必须同时传入 1 张首帧图片`)
         }
         body.first_frame = refImages[0]
         body.last_frame = safeLastFrame
-        return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
+        return finalize('image-to-video')
       }
-      if (refVideos.length || refAudios.length) {
+      if (isSeedance && (refVideos.length || refAudios.length)) {
         body.references = [
           ...refImages.map((source) => ({ type: 'image', role: 'reference', source })),
           ...refVideos.map((source) => ({ type: 'video', role: 'reference', source })),
           ...refAudios.map((source) => ({ type: 'audio', role: 'reference', source })),
         ]
-        return { body, effectiveRes, effectiveRatio, effectiveMode: 'reference-to-video' }
+        return finalize('reference-to-video')
       }
-      if (refImages.length) {
+      if (isSeedance && refImages.length) {
         body.reference_images = refImages
-        return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
+        return finalize('image-to-video')
       }
-      return { body, effectiveRes, effectiveRatio, effectiveMode: 'text-to-video' }
+      if (isSeedance) {
+        return finalize('text-to-video')
+      }
     }
 
-    if (isHappyWan && safeLastFrame) {
-      if (refVideos.length || refAudios.length || refImages.length !== 1) {
-        throw new Error('HappyWan 首尾帧过渡控制需传入 1 张首帧图片 + 1 张尾帧图片，且不可混传参考视频或音频')
-      }
-      body.first_frame = refImages[0]
+    if (safeLastFrame) {
       body.last_frame = safeLastFrame
-      return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
+      if (refImages.length >= 1) body.first_frame = refImages[0]
+      if (refImages.length > 1) body.reference_images = refImages.slice(1)
     }
 
     const activeModalities = (refImages.length ? 1 : 0) + (refVideos.length ? 1 : 0) + (refAudios.length ? 1 : 0)
@@ -2800,21 +2873,21 @@ class BrowserRuntime implements StudioRuntime {
         ...refVideos.map((source) => ({ type: 'video', source })),
         ...refAudios.map((source) => ({ type: 'audio', source })),
       ]
-      return { body, effectiveRes, effectiveRatio, effectiveMode: 'reference-to-video' }
+      return finalize('reference-to-video')
     }
     if (refVideos.length) {
       body.reference_videos = refVideos
-      return { body, effectiveRes, effectiveRatio, effectiveMode: 'reference-to-video' }
+      return finalize('reference-to-video')
     }
     if (refAudios.length) {
       body.reference_audios = refAudios
-      return { body, effectiveRes, effectiveRatio, effectiveMode: 'audio-to-video' }
+      return finalize('audio-to-video')
     }
-    if (refImages.length) {
+    if (refImages.length && !safeLastFrame) {
       body.reference_images = refImages
-      return { body, effectiveRes, effectiveRatio, effectiveMode: 'image-to-video' }
+      return finalize('image-to-video')
     }
-    return { body, effectiveRes, effectiveRatio, effectiveMode: 'text-to-video' }
+    return finalize(safeLastFrame ? 'image-to-video' : 'text-to-video')
   }
 
   private parseDataUrlBlob(value: string, fallbackPrefix = 'item'): { blob: Blob; filename: string } | null {
@@ -2844,6 +2917,7 @@ class BrowserRuntime implements StudioRuntime {
     else if (mime.includes('ogg')) ext = 'ogg'
     else if (mime.includes('flac')) ext = 'flac'
     else if (mime.startsWith('audio/')) ext = 'mp3'
+    else if (mime.includes('pdf')) ext = 'pdf'
     return {
       blob: new Blob([bytes], { type: mime }),
       filename: `${fallbackPrefix}.${ext}`,
@@ -2861,6 +2935,8 @@ class BrowserRuntime implements StudioRuntime {
     refVideos: string[]
     refAudios: string[]
     lastFrame: string
+    drivingAudio?: string
+    extraBody?: Record<string, any>
     grokRefMode?: string
     style?: number
     seed?: number | null
@@ -2873,7 +2949,13 @@ class BrowserRuntime implements StudioRuntime {
     const lowerModel = String(opts.model || '').trim().toLowerCase()
     const isUpscale = opts.model === '视频超分' || spec.modes?.[0] === 'upscale'
 
-    const allRefs = [...opts.refImages, ...opts.refVideos, ...opts.refAudios, ...(opts.lastFrame ? [opts.lastFrame] : [])]
+    const allRefs = [
+      ...opts.refImages,
+      ...opts.refVideos,
+      ...opts.refAudios,
+      ...(opts.lastFrame ? [opts.lastFrame] : []),
+      ...(opts.drivingAudio ? [opts.drivingAudio] : []),
+    ]
     const hasBinaryMedia = allRefs.some((v) => {
       const s = String(v || '').trim().toLowerCase()
       return s.startsWith('data:') || s.startsWith('blob-ref:')
@@ -2882,6 +2964,16 @@ class BrowserRuntime implements StudioRuntime {
 
     const form = new FormData()
     form.append('model', opts.model)
+    const applyExtraFields = () => {
+      if (opts.extraBody) {
+        for (const [k, v] of Object.entries(opts.extraBody)) {
+          if (k !== 'model' && v !== undefined && v !== null && !form.has(k)) {
+            form.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v))
+          }
+        }
+      }
+      return form
+    }
 
     const appendMediaItem = async (field: string, val: string, prefix: string, requireBinary = false): Promise<boolean> => {
       const parsed = this.parseDataUrlBlob(val, prefix)
@@ -2914,17 +3006,19 @@ class BrowserRuntime implements StudioRuntime {
       if (!opts.refVideos.length || !(await appendMediaItem('video', opts.refVideos[0], 'source-video', true))) {
         throw new Error('视频超分需要上传本地视频文件（远程链接因跨域无法直接读取，请先下载视频到本地后再上传超分）')
       }
-      return form
+      return applyExtraFields()
     }
 
     const isSeedance = lowerModel.startsWith('seedance')
-    const isKling = lowerModel === 'kling-4.5'
-    const isMuse = lowerModel === 'muse-video'
-    const isHappyWan = lowerModel === 'happywan' || lowerModel === 'happywan-fixed'
-    const isGrok = lowerModel === 'grok-imagine-video-1.5'
+    const isKling = lowerModel.startsWith('kling')
+    const isMuse = lowerModel.startsWith('muse')
+    const isHappyWan = lowerModel.startsWith('happywan')
+    const isMiniMax = lowerModel.startsWith('minimax')
+    const isGrok = lowerModel.startsWith('grok-imagine-video')
     const supportedModes = Array.isArray(spec.modes) && spec.modes.length ? spec.modes : ['generate']
     const effTaskMode = supportedModes.includes(opts.taskMode) ? opts.taskMode : 'generate'
     const safeLastFrame = spec.supports_last_frame ? String(opts.lastFrame || '').trim() : ''
+    const safeDrivingAudio = spec.supports_driving_audio ? String(opts.drivingAudio || '').trim() : ''
     const grokRefMode = String(opts.grokRefMode || 'auto').toLowerCase()
     const grokSingleFirst = isGrok && opts.refImages.length === 1 && !safeLastFrame && grokRefMode !== 'reference'
     const effectiveRatio = (spec.requires_auto_ratio_for_last_frame && safeLastFrame) ? 'Auto' : opts.aspectRatio
@@ -2936,19 +3030,42 @@ class BrowserRuntime implements StudioRuntime {
     form.append('resolution', opts.effectiveRes)
     form.append('aspect_ratio', effectiveRatio)
 
-    if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
+    if ((isSeedance || isHappyWan) && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
       form.append('task_mode', effTaskMode)
     }
-    if (isSeedance && spec.supports_audio_toggle && opts.generateAudio === false) {
+    if (spec.supports_audio_toggle && opts.generateAudio === false) {
       form.append('generate_audio', 'false')
     }
-    if (isSeedance && spec.supports_seed && hasValidSeed) {
+    if (spec.supports_seed && hasValidSeed) {
       form.append('seed', String(opts.seed))
     }
-    if (lowerModel === 'minimax-h3') {
+    if (isMiniMax) {
       const st = Number(opts.style || 0)
       if (st >= 1 && st <= 4) form.append('style', String(st))
-      if (hasValidSeed) form.append('seed', String(opts.seed))
+      if (hasValidSeed && !form.has('seed')) form.append('seed', String(opts.seed))
+      if (safeDrivingAudio) {
+        if (!(await appendMediaItem('driving_audio', safeDrivingAudio, 'driving-audio'))) return null
+      }
+      if (safeLastFrame) {
+        if (!(await appendMediaItem('last_frame', safeLastFrame, 'last-frame'))) return null
+        if (opts.refImages.length >= 1) {
+          if (!(await appendMediaItem('first_frame', opts.refImages[0], 'first-frame'))) return null
+        }
+        for (let i = 1; i < opts.refImages.length; i += 1) {
+          if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i}`))) return null
+        }
+      } else {
+        for (let i = 0; i < opts.refImages.length; i += 1) {
+          if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
+        }
+      }
+      for (let i = 0; i < opts.refVideos.length; i += 1) {
+        if (!(await appendMediaItem('reference_videos', opts.refVideos[i], `ref-video-${i + 1}`))) return null
+      }
+      for (let i = 0; i < opts.refAudios.length; i += 1) {
+        if (!(await appendMediaItem('reference_audios', opts.refAudios[i], `ref-audio-${i + 1}`))) return null
+      }
+      return applyExtraFields()
     }
 
     if (isKling) {
@@ -2957,26 +3074,30 @@ class BrowserRuntime implements StudioRuntime {
       form.append('return_last_frame', 'true')
       if (opts.refImages.length === 1) {
         if (!(await appendMediaItem('first_frame', opts.refImages[0], 'first-frame'))) return null
+      } else {
+        for (let i = 0; i < opts.refImages.length; i += 1) {
+          if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
+        }
       }
       if (safeLastFrame) {
         if (!(await appendMediaItem('last_frame', safeLastFrame, 'last-frame'))) return null
       }
-      return form
+      return applyExtraFields()
     }
 
     if (isMuse) {
       if (opts.muteVoice) form.append('mute_voice', 'true')
-      if (hasValidSeed) form.append('seed', String(opts.seed))
+      if (hasValidSeed && !form.has('seed')) form.append('seed', String(opts.seed))
       if (effTaskMode === 'extend') {
         if (!(await appendMediaItem('previous_video', opts.refVideos[0], 'previous-video'))) return null
-        return form
+        return applyExtraFields()
       }
       if (safeLastFrame) {
         if (opts.refImages.length === 1) {
           if (!(await appendMediaItem('first_frame', opts.refImages[0], 'first-frame'))) return null
         }
         if (!(await appendMediaItem('last_frame', safeLastFrame, 'last-frame'))) return null
-        return form
+        return applyExtraFields()
       }
       for (let i = 0; i < opts.refImages.length; i += 1) {
         if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
@@ -2987,7 +3108,7 @@ class BrowserRuntime implements StudioRuntime {
       for (let i = 0; i < opts.refAudios.length; i += 1) {
         if (!(await appendMediaItem('reference_audios', opts.refAudios[i], `ref-audio-${i + 1}`))) return null
       }
-      return form
+      return applyExtraFields()
     }
 
     if (isGrok) {
@@ -3006,10 +3127,10 @@ class BrowserRuntime implements StudioRuntime {
           if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
         }
       }
-      return form
+      return applyExtraFields()
     }
 
-    if (isSeedance && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
+    if ((isSeedance || isHappyWan) && (effTaskMode === 'edit' || effTaskMode === 'extend')) {
       for (let i = 0; i < opts.refImages.length; i += 1) {
         if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
       }
@@ -3019,7 +3140,7 @@ class BrowserRuntime implements StudioRuntime {
       for (let i = 0; i < opts.refAudios.length; i += 1) {
         if (!(await appendMediaItem('reference_audios', opts.refAudios[i], `ref-audio-${i + 1}`))) return null
       }
-      return form
+      return applyExtraFields()
     }
 
     if ((isSeedance || isHappyWan) && safeLastFrame) {
@@ -3027,16 +3148,26 @@ class BrowserRuntime implements StudioRuntime {
       if (opts.refImages.length === 1) {
         if (!(await appendMediaItem('first_frame', opts.refImages[0], 'first-frame'))) return null
       }
-      return form
+      return applyExtraFields()
     }
 
-    if (lowerModel === 'gemini-omni-1.2-flash' && opts.refImages.length === 1 && !opts.refVideos.length && !opts.refAudios.length) {
+    if ((lowerModel.startsWith('veo-') || lowerModel.includes('gemini-omni')) && opts.refImages.length === 1 && !opts.refVideos.length && !opts.refAudios.length && !safeLastFrame) {
       if (!(await appendMediaItem('input_reference', opts.refImages[0], 'start-frame'))) return null
-      return form
+      return applyExtraFields()
     }
 
-    for (let i = 0; i < opts.refImages.length; i += 1) {
-      if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
+    if (safeLastFrame) {
+      if (!(await appendMediaItem('last_frame', safeLastFrame, 'last-frame'))) return null
+      if (opts.refImages.length >= 1) {
+        if (!(await appendMediaItem('first_frame', opts.refImages[0], 'first-frame'))) return null
+      }
+      for (let i = 1; i < opts.refImages.length; i += 1) {
+        if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i}`))) return null
+      }
+    } else {
+      for (let i = 0; i < opts.refImages.length; i += 1) {
+        if (!(await appendMediaItem('reference_images', opts.refImages[i], `ref-image-${i + 1}`))) return null
+      }
     }
     for (let i = 0; i < opts.refVideos.length; i += 1) {
       if (!(await appendMediaItem('reference_videos', opts.refVideos[i], `ref-video-${i + 1}`))) return null
@@ -3044,14 +3175,55 @@ class BrowserRuntime implements StudioRuntime {
     for (let i = 0; i < opts.refAudios.length; i += 1) {
       if (!(await appendMediaItem('reference_audios', opts.refAudios[i], `ref-audio-${i + 1}`))) return null
     }
-    return form
+    return applyExtraFields()
   }
 
   private async createVideoJob(payload: Record<string, any>, model: string) {
     const spec = videoModelSpec(model)
     const prompt = String(payload.prompt || '').trim()
+    const resumeTaskId = String(payload.resume_task_id || '').trim()
+    if (resumeTaskId) {
+      const resolved = await this.resolveConnection(payload.connection_id, model)
+      const projectId = String(payload.project_id || await this.activeProjectId() || 'default')
+      const createdAt = nowIso()
+      const resumedJob: Record<string, any> = {
+        id: randomId().slice(0, 16),
+        media_type: 'video',
+        project_id: projectId,
+        name: deriveSmartJobTitle(prompt, payload.filename, 'video'),
+        status: 'running',
+        created_at: createdAt,
+        updated_at: createdAt,
+        started_at: createdAt,
+        completed_at: '',
+        prompt,
+        model,
+        connection_id: resolved.connection.id,
+        connection_name: resolved.connection.name,
+        is_preset: Boolean(resolved.connection.is_preset),
+        protocol: resolved.connection.video_protocol === 'gemini-predict' || resumeTaskId.includes('operations/') ? 'gemini-predict' : 'openai-videos',
+        mode: 'resume',
+        aspect_ratio: String(payload.aspect_ratio || '16:9'),
+        resolution: String(payload.resolution || '720p'),
+        seconds: Number(payload.seconds || spec.default_seconds || 5),
+        remote_task_id: resumeTaskId,
+        count: 1,
+        concurrency: 1,
+        progress: [`[resuming] task_id=${resumeTaskId}`],
+        result: { media_type: 'video', model, requested: 1, succeeded: 0, failed: 0, videos: [], images: [], failures: [] },
+        error: '',
+      }
+      await this.db.put('jobs', resumedJob)
+      this.activeJobs.add(resumedJob.id)
+      void this.resumeRemoteAsyncJob(resumedJob).finally(() => this.activeJobs.delete(resumedJob.id))
+      return resumedJob
+    }
+
+    const extraBody = parseExtraBodyJson(payload.extra_body)
     let lastFrame = String(payload.last_frame || '').trim()
+    const drivingAudio = String(payload.driving_audio || '').trim()
     const internalBlobRefs: string[] = []
+    if (drivingAudio.startsWith('blob-ref:')) internalBlobRefs.push(drivingAudio)
     if (!lastFrame && payload.last_frame_asset_id) {
       const lfAsset = await this.db.get('images', String(payload.last_frame_asset_id)) as StoredImage | undefined
       if (lfAsset?.blob) {
@@ -3089,8 +3261,7 @@ class BrowserRuntime implements StudioRuntime {
       if (Array.isArray(payload.reference_asset_ids)) {
         for (const id of payload.reference_asset_ids) {
           const asset = await this.db.get('images', String(id)) as StoredImage | undefined
-          if (!asset) continue
-          if (asset.media_type === 'video') continue
+          if (!asset || asset.media_type === 'video') continue
           if (asset.blob) {
             const refToken = registerEphemeralMediaBlob(asset.blob, asset.name || 'ref-image.png')
             internalBlobRefs.push(refToken)
@@ -3143,7 +3314,10 @@ class BrowserRuntime implements StudioRuntime {
     }
     const refAudios: string[] = Array.isArray(payload.reference_audios) ? payload.reference_audios.map(String).filter(Boolean) : []
     const grokRefMode = String(payload.grok_ref_mode || 'auto').toLowerCase()
-    const seconds = Math.max(spec.min_seconds || 1, Math.min(spec.max_seconds || 30, Number(payload.seconds || spec.default_seconds || 5)))
+    const rawSecNum = Number(payload.seconds ?? spec.default_seconds ?? 5)
+    const seconds = (rawSecNum === -1 && spec.supports_auto_seconds)
+      ? -1
+      : Math.max(spec.min_seconds || 1, Math.min(spec.max_seconds || 30, rawSecNum || spec.default_seconds || 5))
     const rawRes = String(payload.resolution || spec.resolutions?.[0] || '720p').toLowerCase()
     const allowedRes = (spec.resolutions || ['720p']).map((r) => r.toLowerCase())
     const normalizedRes = allowedRes.includes(rawRes)
@@ -3173,7 +3347,6 @@ class BrowserRuntime implements StudioRuntime {
     let connection: StoredConnection
     let apiKey: string
     try {
-      // Validate request payload upfront before creating job record
       built = this.buildVideoSubmitBody({
         model,
         prompt,
@@ -3185,6 +3358,8 @@ class BrowserRuntime implements StudioRuntime {
         refVideos,
         refAudios,
         lastFrame,
+        drivingAudio,
+        extraBody,
         grokRefMode,
         style: h3Style,
         seed: seedVal,
@@ -3202,6 +3377,14 @@ class BrowserRuntime implements StudioRuntime {
       releaseEphemeralMediaRefs(internalBlobRefs)
       throw err
     }
+
+    const reqVidProto = String(payload.protocol || connection.video_protocol || 'auto').toLowerCase()
+    const lowerBase = String(connection.base_url || '').toLowerCase()
+    const effectiveVideoProto = reqVidProto === 'gemini-predict'
+      || (reqVidProto === 'auto' && !isPresetProxyUrl(connection.base_url) && lowerBase.includes('googleapis.com'))
+      ? 'gemini-predict'
+      : 'openai-videos'
+
     const projectId = String(payload.project_id || await this.activeProjectId() || 'default')
     const createdAt = nowIso()
     const fallbackJobTitle = draftTaskId
@@ -3221,7 +3404,7 @@ class BrowserRuntime implements StudioRuntime {
       connection_id: connection.id,
       connection_name: connection.name,
       is_preset: Boolean(connection.is_preset),
-      protocol: 'openai-video',
+      protocol: effectiveVideoProto,
       mode: built.effectiveMode,
       task_mode: taskMode,
       aspect_ratio: built.effectiveRatio,
@@ -3251,6 +3434,8 @@ class BrowserRuntime implements StudioRuntime {
       refVideos,
       refAudios,
       lastFrame,
+      drivingAudio,
+      extraBody,
       grokRefMode,
       style: h3Style,
       seed: seedVal,
@@ -3260,6 +3445,327 @@ class BrowserRuntime implements StudioRuntime {
     }
     void this.runVideoJob(job.id, connection, apiKey, built.body, multipartCandidate).finally(() => this.activeJobs.delete(job.id))
     return job
+  }
+
+  private async resumeRemoteAsyncJob(jobRecord: Record<string, any>) {
+    const jobId = String(jobRecord.id || '')
+    const taskId = String(jobRecord.remote_task_id || '').trim()
+    if (!jobId || !taskId) return
+    const started = performance.now()
+    try {
+      const { connection, apiKey } = await this.resolveConnection(jobRecord.connection_id, jobRecord.model)
+      if (jobRecord.media_type === 'video') {
+        await this.pollAndFinalizeVideoTask(jobId, connection, apiKey, taskId, null, started, jobRecord.protocol === 'gemini-predict' || taskId.includes('operations/'))
+        return
+      }
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), 600_000)
+      try {
+        const items = await this.pollAsyncImageTask(jobId, connection, apiKey, taskId, controller.signal)
+        const latestJob = await this.db.get('jobs', jobId) as Record<string, any> | undefined
+        if (!latestJob) return
+        const { result: previousResult, batches: previousBatches } = continuationState(undefined)
+        const batch = latestJob.result?.current_batch || {
+          id: latestJob.batch_id || randomId().slice(0, 16),
+          status: 'running',
+          created_at: latestJob.created_at,
+          prompt: latestJob.prompt,
+          model: latestJob.model,
+          size: latestJob.size || '',
+          submitted_aspect_ratio: latestJob.submitted_aspect_ratio || latestJob.aspect_ratio || '',
+          submitted_image_size: latestJob.submitted_image_size || latestJob.image_size || '',
+          reference_ids: latestJob.reference_ids || [],
+          mode: latestJob.mode || 'text-to-image',
+          protocol: 'async-tasks',
+          connection_id: connection.id,
+          connection_name: connection.name,
+          count: Math.max(1, items.length),
+          concurrency: 1,
+        }
+        const savedImages: Array<Record<string, any>> = []
+        const duration = Math.round((performance.now() - started) / 100) / 10
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i]
+          const dimensions = await imageDimensions(item.blob)
+          const ext = item.blob.type.includes('gif')
+            ? 'gif'
+            : item.blob.type.includes('svg')
+              ? 'svg'
+              : item.blob.type.includes('jpeg')
+                ? 'jpg'
+                : item.blob.type.includes('webp')
+                  ? 'webp'
+                  : 'png'
+          const name = items.length === 1
+            ? `resumed-${String(batch.id).slice(0, 8)}.${ext}`
+            : `resumed-${String(batch.id).slice(0, 8)}-${String(i + 1).padStart(2, '0')}.${ext}`
+          const imageId = randomId()
+          const stored: StoredImage = {
+            id: imageId,
+            media_type: 'image',
+            project_id: latestJob.project_id || 'default',
+            starred: false,
+            name,
+            bytes: item.blob.size,
+            created_at: nowIso(),
+            blob: item.blob,
+            prompt: latestJob.prompt,
+            model: latestJob.model,
+            protocol: 'async-tasks',
+            mode: latestJob.mode || 'text-to-image',
+            remote_url: item.remoteUrl || '',
+            connection_id: connection.id,
+            connection_name: connection.name,
+            ...(Array.isArray(batch.reference_ids) && batch.reference_ids.length ? { reference_ids: batch.reference_ids } : {}),
+            ...(batch.submitted_aspect_ratio ? { submitted_aspect_ratio: batch.submitted_aspect_ratio, aspect_ratio: batch.submitted_aspect_ratio } : {}),
+            ...(batch.submitted_image_size ? { submitted_image_size: batch.submitted_image_size } : {}),
+            ...dimensions,
+            duration_seconds: duration,
+            job_id: jobId,
+            batch_id: batch.id,
+            size: batch.size,
+          }
+          await this.db.put('images', stored)
+          savedImages.push({
+            index: i + 1,
+            status: 'success',
+            duration_seconds: duration,
+            attempts: 1,
+            bytes: stored.bytes,
+            width: stored.width,
+            height: stored.height,
+            remote_url: item.remoteUrl || '',
+            output: name,
+            id: imageId,
+            created_at: stored.created_at,
+          })
+        }
+        const completedAt = nowIso()
+        latestJob.status = 'completed'
+        latestJob.updated_at = completedAt
+        latestJob.completed_at = completedAt
+        latestJob.count = Math.max(Number(latestJob.count) || 1, savedImages.length)
+        latestJob.result = mergeGenerationBatch(
+          previousResult,
+          previousBatches,
+          { ...batch, status: 'completed', completed_at: completedAt, count: latestJob.count },
+          this.batchResult(latestJob, savedImages, [], started),
+          'completed',
+        )
+        await this.db.put('jobs', latestJob)
+      } finally {
+        window.clearTimeout(timer)
+      }
+    } catch (err: any) {
+      const failedJob = await this.db.get('jobs', jobId) as Record<string, any> | undefined
+      if (!failedJob) return
+      const completedAt = nowIso()
+      failedJob.status = 'failed'
+      failedJob.updated_at = completedAt
+      failedJob.completed_at = completedAt
+      failedJob.error = String(err?.message || err).slice(0, 800)
+      await this.db.put('jobs', failedJob)
+    }
+  }
+
+  private async pollAndFinalizeVideoTask(
+    jobId: string,
+    connection: StoredConnection,
+    apiKey: string,
+    taskId: string,
+    initialState: any,
+    started: number,
+    isGeminiPredict = false,
+  ) {
+    let state = initialState
+    let pollErrors = 0
+    for (let step = 0; step < 220; step += 1) {
+      if (state) {
+        if (isGeminiPredict) {
+          if (state.error) {
+            throw new Error(String(state.error?.message || JSON.stringify(state.error)))
+          }
+          if (state.done === true) break
+        } else {
+          const museSt = String(state?.muse_status || '').trim().toLowerCase()
+          if (museSt === 'unknown' || museSt === 'needs_review') {
+            throw new Error(`视频任务状态待确认 (status=${museSt}, task_id=${taskId})，上游仍在核实中，请勿盲目重复提交`)
+          }
+          const st = String(state?.status || state?.state || '').toLowerCase()
+          if (['completed', 'succeeded', 'success', 'done', 'finished'].includes(st)) break
+          if (['failed', 'error', 'cancelled', 'canceled', 'expired', 'rejected'].includes(st)) {
+            throw new Error(String(state?.error?.message || state?.error || state?.fail_reason || `视频生成失败 (${st})`))
+          }
+        }
+      }
+      if (state !== null || step > 0) {
+        await new Promise((r) => window.setTimeout(r, 4000))
+      }
+      try {
+        const pollPath = isGeminiPredict
+          ? (taskId.startsWith('/v1beta/') ? taskId : `/v1beta/${taskId.replace(/^\/+/, '')}`)
+          : `/v1/videos/${encodeURIComponent(taskId)}`
+        const pollHeaders = isGeminiPredict
+          ? geminiAuthHeaders(connection.base_url, apiKey, { Accept: 'application/json' })
+          : authHeaders(connection.base_url, apiKey, { Accept: 'application/json' })
+        const pollRes = await fetch(apiUrl(connection.base_url, pollPath), {
+          headers: pollHeaders,
+          credentials: authCredentials(connection.base_url),
+        })
+        if (!pollRes.ok) {
+          if (pollRes.status === 429 || pollRes.status >= 500) {
+            pollErrors += 1
+            if (pollErrors < 10) continue
+          }
+          throw await responseError(pollRes)
+        }
+        state = await pollRes.json()
+        pollErrors = 0
+      } catch (pollErr: any) {
+        if (pollErr instanceof TypeError || String(pollErr?.message || '').includes('fetch')) {
+          pollErrors += 1
+          if (pollErrors < 10) continue
+        }
+        throw pollErr
+      }
+      const cur = await this.db.get('jobs', jobId) as Record<string, any>
+      if (cur) {
+        const pct = typeof state?.progress === 'number' ? ` progress=${state.progress}%` : ''
+        const statusStr = isGeminiPredict ? (state?.done ? 'done' : 'running') : (state?.status || 'running')
+        cur.progress = [...(cur.progress || []).slice(-40), `[polling] task_id=${taskId} status=${statusStr}${pct}`]
+        cur.updated_at = nowIso()
+        await this.db.put('jobs', cur)
+      }
+    }
+
+    const job = await this.db.get('jobs', jobId) as Record<string, any>
+    const b64Video = state?.response?.videos?.[0]?.bytesBase64Encoded
+      || state?.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.bytesBase64Encoded
+      || ''
+    const directUrl = httpUrl(
+      state?.video_url
+      || state?.url
+      || state?.jm_video_url
+      || state?.download_url
+      || state?.content_url
+      || state?.output?.video_url
+      || state?.output?.url
+      || state?.data?.[0]?.url
+      || state?.data?.[0]?.video_url
+      || state?.steps?.[0]?.content?.[0]?.uri
+      || state?.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri
+      || state?.response?.videos?.[0]?.uri,
+    )
+    const draftTaskId = String(state?.draft_task_id || state?.draft?.draft_task_id || '').trim()
+    const draftUpgradeExpiresAt = String(state?.draft?.upgrade_expires_at || '').trim()
+    const lastFrameUrl = httpUrl(state?.last_frame_url)
+    const actualSeconds = Math.round(Number(state?.duration_seconds || state?.usage?.seconds || state?.seconds || (job.seconds > 0 ? job.seconds : 5))) || 5
+
+    let blob: Blob
+    if (typeof b64Video === 'string' && b64Video.length > 64) {
+      const cleaned = b64Video.replace(/\s+/g, '')
+      const bin = atob(cleaned)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
+      blob = new Blob([bytes], { type: 'video/mp4' })
+    } else {
+      const contentEndpoint = isGeminiPredict
+        ? directUrl
+        : apiUrl(connection.base_url, `/v1/videos/${encodeURIComponent(taskId)}/content`)
+      if (!directUrl && !contentEndpoint) throw new Error('视频接口未返回可下载的视频地址')
+      const presetMode = isPresetProxyUrl(connection.base_url)
+      let baseHost = ''
+      let directHost = ''
+      try { if (!presetMode) baseHost = new URL(connection.base_url).host.toLowerCase() } catch {}
+      try { if (directUrl) directHost = new URL(directUrl).host.toLowerCase() } catch {}
+      const directNeedsAuth = Boolean(directUrl && ((baseHost && directHost === baseHost) || directUrl.includes('/v1/videos/') || directUrl.includes('googleapis.com')))
+      const dlAuthHeaders = isGeminiPredict ? geminiAuthHeaders(connection.base_url, apiKey) : authHeaders(connection.base_url, apiKey)
+      let dlRes: Response | null = null
+      if (presetMode && (!directUrl || directNeedsAuth)) {
+        dlRes = await fetch(contentEndpoint, { headers: dlAuthHeaders, credentials: 'same-origin' })
+      } else {
+        try {
+          dlRes = await fetch(
+            directUrl || contentEndpoint,
+            {
+              headers: (!directUrl || directNeedsAuth) ? dlAuthHeaders : {},
+              credentials: (!directUrl || directNeedsAuth) ? authCredentials(connection.base_url) : 'omit',
+            },
+          )
+        } catch {
+          dlRes = null
+        }
+        if ((!dlRes || !dlRes.ok) && contentEndpoint && directUrl && directUrl !== contentEndpoint) {
+          dlRes = await fetch(contentEndpoint, { headers: dlAuthHeaders, credentials: authCredentials(connection.base_url) })
+        }
+      }
+      if (!dlRes) throw new Error('下载完成视频失败，请检查网络连接后重试')
+      if (!dlRes.ok) throw await responseError(dlRes)
+      blob = await dlRes.blob()
+    }
+
+    const duration = Math.round((performance.now() - started) / 100) / 10
+    const videoId = randomId()
+    const name = `${job.name || 'video'}-${jobId.slice(0, 6)}.mp4`
+    const stored: StoredImage = {
+      id: videoId,
+      media_type: 'video',
+      project_id: job.project_id || 'default',
+      starred: false,
+      name,
+      bytes: blob.size,
+      created_at: nowIso(),
+      blob,
+      prompt: job.prompt,
+      model: job.model,
+      protocol: isGeminiPredict ? 'gemini-predict' : 'openai-videos',
+      mode: job.mode,
+      remote_url: directUrl,
+      resolution: job.resolution,
+      aspect_ratio: job.aspect_ratio,
+      seconds: actualSeconds,
+      ...(draftTaskId ? { draft_task_id: draftTaskId } : {}),
+      ...(draftUpgradeExpiresAt ? { draft_upgrade_expires_at: draftUpgradeExpiresAt } : {}),
+      ...(lastFrameUrl ? { last_frame_url: lastFrameUrl } : {}),
+      connection_id: connection.id,
+      connection_name: connection.name,
+      duration_seconds: duration,
+      job_id: jobId,
+    }
+    await this.db.put('images', stored)
+    const done = await this.db.get('jobs', jobId) as Record<string, any>
+    done.status = 'completed'
+    done.completed_at = nowIso()
+    done.updated_at = done.completed_at
+    done.seconds = actualSeconds
+    if (draftTaskId) done.draft_task_id = draftTaskId
+    if (draftUpgradeExpiresAt) done.draft_upgrade_expires_at = draftUpgradeExpiresAt
+    if (lastFrameUrl) done.last_frame_url = lastFrameUrl
+    done.result = {
+      media_type: 'video',
+      model: job.model,
+      requested: 1,
+      succeeded: 1,
+      failed: 0,
+      duration_seconds: duration,
+      ...(draftTaskId ? { draft_task_id: draftTaskId } : {}),
+      ...(draftUpgradeExpiresAt ? { draft_upgrade_expires_at: draftUpgradeExpiresAt } : {}),
+      ...(lastFrameUrl ? { last_frame_url: lastFrameUrl } : {}),
+      videos: [{
+        index: 1,
+        id: videoId,
+        bytes: blob.size,
+        seconds: actualSeconds,
+        resolution: job.resolution,
+        duration_seconds: duration,
+        remote_url: directUrl,
+        ...(draftTaskId ? { draft_task_id: draftTaskId } : {}),
+        ...(lastFrameUrl ? { last_frame_url: lastFrameUrl } : {}),
+      }],
+      images: [],
+      failures: [],
+    }
+    await this.db.put('jobs', done)
   }
 
   private async runVideoJob(
@@ -3278,6 +3784,8 @@ class BrowserRuntime implements StudioRuntime {
       refVideos: string[]
       refAudios: string[]
       lastFrame: string
+      drivingAudio?: string
+      extraBody?: Record<string, any>
       grokRefMode?: string
       style?: number
       seed?: number | null
@@ -3291,18 +3799,48 @@ class BrowserRuntime implements StudioRuntime {
     job.status = 'running'
     job.started_at = nowIso()
     await this.db.put('jobs', job)
+    const isGeminiPredict = job.protocol === 'gemini-predict'
     try {
       let submitRes: Response
       try {
-        const formBody = multipartOpts ? await this.tryBuildVideoMultipartFormData(multipartOpts) : null
-        submitRes = await fetch(apiUrl(connection.base_url, '/v1/videos'), {
-          method: 'POST',
-          headers: formBody
-            ? authHeaders(connection.base_url, apiKey)
-            : authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
-          body: formBody || JSON.stringify(submitBody),
-          ...(isPresetProxyUrl(connection.base_url) ? { credentials: 'same-origin' as RequestCredentials } : { credentials: 'omit' as RequestCredentials }),
-        })
+        if (isGeminiPredict) {
+          const instance: Record<string, any> = {}
+          if (submitBody.prompt) instance.prompt = submitBody.prompt
+          const firstRef = multipartOpts?.refImages?.[0] || ''
+          if (firstRef) {
+            const parsed = this.parseDataUrlBlob(firstRef, 'start-frame')
+            if (parsed) {
+              const durl = await this.blobToDataUrl(parsed.blob)
+              const [hdr, b64] = durl.split(',', 2)
+              instance.image = {
+                bytesBase64Encoded: b64,
+                mimeType: hdr.match(/^data:([^;]+)/)?.[1] || 'image/png',
+              }
+            }
+          }
+          const parameters: Record<string, any> = {
+            ...(submitBody.aspect_ratio && submitBody.aspect_ratio !== 'Auto' ? { aspectRatio: submitBody.aspect_ratio } : {}),
+            ...(Number(submitBody.seconds) > 0 ? { durationSeconds: Number(submitBody.seconds) } : {}),
+            ...(submitBody.resolution ? { resolution: submitBody.resolution } : {}),
+            ...(multipartOpts?.extraBody || {}),
+          }
+          submitRes = await fetch(apiUrl(connection.base_url, `/v1beta/models/${encodeURIComponent(job.model)}:predictLongRunning`), {
+            method: 'POST',
+            headers: geminiAuthHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ instances: [instance], parameters }),
+            credentials: authCredentials(connection.base_url),
+          })
+        } else {
+          const formBody = multipartOpts ? await this.tryBuildVideoMultipartFormData(multipartOpts) : null
+          submitRes = await fetch(apiUrl(connection.base_url, '/v1/videos'), {
+            method: 'POST',
+            headers: formBody
+              ? authHeaders(connection.base_url, apiKey)
+              : authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
+            body: formBody || JSON.stringify(submitBody),
+            credentials: authCredentials(connection.base_url),
+          })
+        }
       } finally {
         if (multipartOpts) {
           releaseEphemeralMediaRefs([
@@ -3310,165 +3848,21 @@ class BrowserRuntime implements StudioRuntime {
             ...multipartOpts.refVideos,
             ...multipartOpts.refAudios,
             multipartOpts.lastFrame,
+            multipartOpts.drivingAudio || '',
           ])
         }
       }
       if (!submitRes.ok) throw await responseError(submitRes)
-      let state = await submitRes.json()
-      const taskId = String(state?.id || state?.task_id || state?.data?.id || '')
+      const state = await submitRes.json()
+      const taskId = isGeminiPredict
+        ? String(state?.name || state?.id || '')
+        : String(state?.id || state?.task_id || state?.data?.id || '')
       if (!taskId) throw new Error('视频接口未返回任务 ID')
       job.remote_task_id = taskId
       job.progress = [`[submitted] task_id=${taskId}`]
       await this.db.put('jobs', job)
 
-      let pollErrors = 0
-      for (let step = 0; step < 220; step += 1) {
-        const museSt = String(state?.muse_status || '').trim().toLowerCase()
-        if (museSt === 'unknown' || museSt === 'needs_review') {
-          throw new Error(`Muse 视频任务状态待确认 (muse_status=${museSt}, task_id=${taskId})，上游仍在核实或审核中，请勿盲目重复提交以免重复扣费`)
-        }
-        const st = String(state?.status || state?.state || '').toLowerCase()
-        if (['completed', 'succeeded', 'success', 'done', 'finished'].includes(st)) break
-        if (['failed', 'error', 'cancelled', 'canceled', 'expired', 'rejected'].includes(st)) {
-          throw new Error(String(state?.error?.message || state?.error || state?.fail_reason || `视频生成失败 (${st})`))
-        }
-        await new Promise((r) => window.setTimeout(r, 4000))
-        try {
-          const pollRes = await fetch(apiUrl(connection.base_url, `/v1/videos/${encodeURIComponent(taskId)}`), {
-            headers: authHeaders(connection.base_url, apiKey, { Accept: 'application/json' }),
-            credentials: authCredentials(connection.base_url),
-          })
-          if (!pollRes.ok) {
-            if (pollRes.status === 429 || pollRes.status >= 500) {
-              pollErrors += 1
-              if (pollErrors < 10) continue
-            }
-            throw await responseError(pollRes)
-          }
-          state = await pollRes.json()
-          pollErrors = 0
-        } catch (pollErr: any) {
-          if (pollErr instanceof TypeError || String(pollErr?.message || '').includes('fetch')) {
-            pollErrors += 1
-            if (pollErrors < 10) continue
-          }
-          throw pollErr
-        }
-        const cur = await this.db.get('jobs', jobId) as Record<string, any>
-        const pct = typeof state?.progress === 'number' ? ` progress=${state.progress}%` : ''
-        cur.progress = [...(cur.progress || []).slice(-40), `[polling] task_id=${taskId} status=${state?.status || 'running'}${pct}`]
-        cur.updated_at = nowIso()
-        await this.db.put('jobs', cur)
-      }
-
-      const directUrl = httpUrl(
-        state?.video_url
-        || state?.url
-        || state?.jm_video_url
-        || state?.download_url
-        || state?.content_url
-        || state?.output?.video_url
-        || state?.output?.url
-        || state?.data?.[0]?.url
-        || state?.data?.[0]?.video_url
-        || state?.steps?.[0]?.content?.[0]?.uri
-        || state?.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri,
-      )
-      const draftTaskId = String(state?.draft_task_id || state?.draft?.draft_task_id || '').trim()
-      const draftUpgradeExpiresAt = String(state?.draft?.upgrade_expires_at || '').trim()
-      const lastFrameUrl = httpUrl(state?.last_frame_url)
-      const actualSeconds = Math.round(Number(state?.duration_seconds || state?.usage?.seconds || state?.seconds || job.seconds || 0)) || job.seconds
-      const contentEndpoint = apiUrl(connection.base_url, `/v1/videos/${encodeURIComponent(taskId)}/content`)
-      const presetMode = isPresetProxyUrl(connection.base_url)
-      let baseHost = ''
-      let directHost = ''
-      try { if (!presetMode) baseHost = new URL(connection.base_url).host.toLowerCase() } catch {}
-      try { if (directUrl) directHost = new URL(directUrl).host.toLowerCase() } catch {}
-      const directNeedsAuth = Boolean(directUrl && ((baseHost && directHost === baseHost) || directUrl.includes('/v1/videos/')))
-      let dlRes: Response | null = null
-      if (presetMode && (!directUrl || directNeedsAuth)) {
-        dlRes = await fetch(contentEndpoint, { headers: authHeaders(connection.base_url, apiKey), credentials: 'same-origin' })
-      } else {
-        try {
-          dlRes = await fetch(
-            directUrl || contentEndpoint,
-            {
-              headers: (!directUrl || directNeedsAuth) ? authHeaders(connection.base_url, apiKey) : {},
-              credentials: (!directUrl || directNeedsAuth) ? authCredentials(connection.base_url) : 'omit',
-            },
-          )
-        } catch {
-          dlRes = null
-        }
-        if ((!dlRes || !dlRes.ok) && directUrl && directUrl !== contentEndpoint) {
-          dlRes = await fetch(contentEndpoint, { headers: authHeaders(connection.base_url, apiKey), credentials: authCredentials(connection.base_url) })
-        }
-      }
-      if (!dlRes) throw new Error('下载完成视频失败，请检查网络连接后重试')
-      if (!dlRes.ok) throw await responseError(dlRes)
-      const blob = await dlRes.blob()
-      const duration = Math.round((performance.now() - started) / 100) / 10
-      const videoId = randomId()
-      const name = `${job.name || 'video'}-${jobId.slice(0, 6)}.mp4`
-      const stored: StoredImage = {
-        id: videoId,
-        media_type: 'video',
-        project_id: job.project_id || 'default',
-        starred: false,
-        name,
-        bytes: blob.size,
-        created_at: nowIso(),
-        blob,
-        prompt: job.prompt,
-        model: job.model,
-        protocol: 'openai-video',
-        mode: job.mode,
-        remote_url: directUrl,
-        resolution: job.resolution,
-        aspect_ratio: job.aspect_ratio,
-        seconds: actualSeconds,
-        ...(draftTaskId ? { draft_task_id: draftTaskId } : {}),
-        ...(draftUpgradeExpiresAt ? { draft_upgrade_expires_at: draftUpgradeExpiresAt } : {}),
-        ...(lastFrameUrl ? { last_frame_url: lastFrameUrl } : {}),
-        connection_id: connection.id,
-        connection_name: connection.name,
-        duration_seconds: duration,
-        job_id: jobId,
-      }
-      await this.db.put('images', stored)
-      const done = await this.db.get('jobs', jobId) as Record<string, any>
-      done.status = 'completed'
-      done.completed_at = nowIso()
-      done.updated_at = done.completed_at
-      done.seconds = actualSeconds
-      if (draftTaskId) done.draft_task_id = draftTaskId
-      if (draftUpgradeExpiresAt) done.draft_upgrade_expires_at = draftUpgradeExpiresAt
-      if (lastFrameUrl) done.last_frame_url = lastFrameUrl
-      done.result = {
-        media_type: 'video',
-        model: job.model,
-        requested: 1,
-        succeeded: 1,
-        failed: 0,
-        duration_seconds: duration,
-        ...(draftTaskId ? { draft_task_id: draftTaskId } : {}),
-        ...(draftUpgradeExpiresAt ? { draft_upgrade_expires_at: draftUpgradeExpiresAt } : {}),
-        ...(lastFrameUrl ? { last_frame_url: lastFrameUrl } : {}),
-        videos: [{
-          index: 1,
-          id: videoId,
-          bytes: blob.size,
-          seconds: actualSeconds,
-          resolution: job.resolution,
-          duration_seconds: duration,
-          remote_url: directUrl,
-          ...(draftTaskId ? { draft_task_id: draftTaskId } : {}),
-          ...(lastFrameUrl ? { last_frame_url: lastFrameUrl } : {}),
-        }],
-        images: [],
-        failures: [],
-      }
-      await this.db.put('jobs', done)
+      await this.pollAndFinalizeVideoTask(jobId, connection, apiKey, taskId, state, started, isGeminiPredict)
     } catch (error: any) {
       const failedJob = await this.db.get('jobs', jobId) as Record<string, any>
       failedJob.status = 'failed'
@@ -3499,70 +3893,91 @@ class BrowserRuntime implements StudioRuntime {
     const failures: Array<Record<string, any>> = []
     const total = Number(job.count)
     let cursor = 0
+    let savedSeq = 0
 
     const worker = async () => {
       while (cursor < total) {
-        const index = ++cursor
+        const slotIndex = ++cursor
         const requestStarted = performance.now()
         try {
-          const generated = await this.generateWithRetry(job, payload, index)
-          const dimensions = await imageDimensions(generated.blob)
-          const extension = generated.blob.type.includes('gif')
-            ? 'gif'
-            : generated.blob.type.includes('svg')
-              ? 'svg'
-              : generated.blob.type.includes('jpeg')
-                ? 'jpg'
-                : generated.blob.type.includes('webp')
-                  ? 'webp'
-                  : 'png'
+          const generated = await this.generateWithRetry(job, payload, slotIndex)
+          const duration = Math.round((performance.now() - requestStarted) / 100) / 10
           const stem = String(payload.filename || 'generated').replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 60) || 'generated'
           const uniqueStem = `${stem}-${String(batch.id).slice(0, 8)}`
-          const name = total === 1 ? `${uniqueStem}.${extension}` : `${uniqueStem}-${String(index).padStart(3, '0')}.${extension}`
-          const imageId = randomId()
-          const duration = Math.round((performance.now() - requestStarted) / 100) / 10
-          const stored: StoredImage = {
-            id: imageId,
-            media_type: 'image',
-            project_id: job.project_id || 'default',
-            starred: false,
-            name,
-            bytes: generated.blob.size,
-            created_at: nowIso(),
-            blob: generated.blob,
-            prompt: job.prompt,
-            model: job.model,
-            protocol: generated.protocol,
-            mode: payload.input_image_blobs?.length ? 'image-to-image' : 'text-to-image',
-            remote_url: generated.remoteUrl || '',
-            connection_id: batch.connection_id,
-            connection_name: batch.connection_name,
-            ...(Array.isArray(batch.reference_ids) && batch.reference_ids.length ? { reference_ids: batch.reference_ids } : {}),
-            ...(batch.submitted_aspect_ratio ? { submitted_aspect_ratio: batch.submitted_aspect_ratio, aspect_ratio: batch.submitted_aspect_ratio } : {}),
-            ...(batch.submitted_image_size ? { submitted_image_size: batch.submitted_image_size } : {}),
-            ...dimensions,
-            duration_seconds: duration,
-            job_id: jobId,
-            batch_id: batch.id,
-            size: batch.size,
+          for (let subIdx = 0; subIdx < generated.items.length; subIdx += 1) {
+            const item = generated.items[subIdx]
+            const imgOutIndex = ++savedSeq
+            const dimensions = await imageDimensions(item.blob)
+            const extension = item.blob.type.includes('gif')
+              ? 'gif'
+              : item.blob.type.includes('svg')
+                ? 'svg'
+                : item.blob.type.includes('jpeg')
+                  ? 'jpg'
+                  : item.blob.type.includes('webp')
+                    ? 'webp'
+                    : 'png'
+            const isSingleOnly = total === 1 && generated.items.length === 1
+            const suffix = generated.items.length > 1
+              ? `-${String(slotIndex).padStart(2, '0')}-p${subIdx + 1}`
+              : `-${String(slotIndex).padStart(3, '0')}`
+            const name = isSingleOnly ? `${uniqueStem}.${extension}` : `${uniqueStem}${suffix}.${extension}`
+            const imageId = randomId()
+            const stored: StoredImage = {
+              id: imageId,
+              media_type: 'image',
+              project_id: job.project_id || 'default',
+              starred: false,
+              name,
+              bytes: item.blob.size,
+              created_at: nowIso(),
+              blob: item.blob,
+              prompt: job.prompt,
+              model: job.model,
+              protocol: generated.protocol,
+              mode: payload.input_image_blobs?.length ? 'image-to-image' : 'text-to-image',
+              remote_url: item.remoteUrl || '',
+              connection_id: batch.connection_id,
+              connection_name: batch.connection_name,
+              ...(Array.isArray(batch.reference_ids) && batch.reference_ids.length ? { reference_ids: batch.reference_ids } : {}),
+              ...(batch.submitted_aspect_ratio ? { submitted_aspect_ratio: batch.submitted_aspect_ratio, aspect_ratio: batch.submitted_aspect_ratio } : {}),
+              ...(batch.submitted_image_size ? { submitted_image_size: batch.submitted_image_size } : {}),
+              ...dimensions,
+              duration_seconds: duration,
+              job_id: jobId,
+              batch_id: batch.id,
+              size: batch.size,
+            }
+            await this.db.put('images', stored)
+            images.push({
+              index: imgOutIndex,
+              status: 'success',
+              duration_seconds: duration,
+              attempts: generated.attempts,
+              bytes: stored.bytes,
+              width: stored.width,
+              height: stored.height,
+              remote_url: item.remoteUrl || '',
+              ...(Array.isArray(batch.reference_ids) && batch.reference_ids.length ? { reference_ids: batch.reference_ids } : {}),
+              output: name,
+              id: imageId,
+              created_at: stored.created_at,
+            })
           }
-          await this.db.put('images', stored)
-          images.push({
-            index, status: 'success', duration_seconds: duration, attempts: generated.attempts,
-            bytes: stored.bytes, width: stored.width, height: stored.height,
-            remote_url: generated.remoteUrl || '',
-            ...(Array.isArray(batch.reference_ids) && batch.reference_ids.length ? { reference_ids: batch.reference_ids } : {}),
-            output: name, id: imageId, created_at: stored.created_at,
-          })
         } catch (error: any) {
           failures.push({
-            index, status: 'failed', duration_seconds: Math.round((performance.now() - requestStarted) / 100) / 10,
-            error: String(error?.message || error).slice(0, 1000), attempts: Number(error?.attempts || 1),
+            index: slotIndex,
+            status: 'failed',
+            duration_seconds: Math.round((performance.now() - requestStarted) / 100) / 10,
+            error: String(error?.message || error).slice(0, 1000),
+            attempts: Number(error?.attempts || 1),
           })
         }
         const current = await this.db.get('jobs', jobId) as Record<string, any>
-        const runningBatch = { ...batch, status: 'running' }
-        current.result = mergeGenerationBatch(previousResult, previousBatches, runningBatch, this.batchResult(job, images, failures, started), 'running')
+        const effectiveCount = Math.max(Number(current.count) || 1, images.length + failures.length)
+        current.count = effectiveCount
+        const runningBatch = { ...batch, count: effectiveCount, status: 'running' }
+        current.result = mergeGenerationBatch(previousResult, previousBatches, runningBatch, this.batchResult(current, images, failures, started), 'running')
         current.updated_at = nowIso()
         await this.db.put('jobs', current)
       }
@@ -3571,14 +3986,16 @@ class BrowserRuntime implements StudioRuntime {
     try {
       await Promise.all(Array.from({ length: Math.min(job.concurrency, total) }, () => worker()))
       const current = await this.db.get('jobs', jobId) as Record<string, any>
-      const status = failures.length ? 'failed' : 'completed'
+      const status = failures.length && !images.length ? 'failed' : (failures.length ? 'failed' : 'completed')
       const completedAt = nowIso()
-      const completedBatch = { ...batch, status, completed_at: completedAt }
+      const effectiveCount = Math.max(Number(current.count) || 1, images.length + failures.length)
+      current.count = effectiveCount
+      const completedBatch = { ...batch, count: effectiveCount, status, completed_at: completedAt }
       current.status = status
       current.updated_at = completedAt
       current.completed_at = completedAt
       current.error = failures.map((failure) => failure.error).join('; ').slice(0, 1000)
-      current.result = mergeGenerationBatch(previousResult, previousBatches, completedBatch, this.batchResult(job, images, failures, started), status)
+      current.result = mergeGenerationBatch(previousResult, previousBatches, completedBatch, this.batchResult(current, images, failures, started), status)
       await this.db.put('jobs', current)
     } catch (error: any) {
       const current = await this.db.get('jobs', jobId) as Record<string, any>
@@ -3589,7 +4006,7 @@ class BrowserRuntime implements StudioRuntime {
       current.completed_at = completedAt
       current.error = String(error?.message || error).slice(0, 1000)
       const failed = [...failures, { error: current.error }]
-      current.result = mergeGenerationBatch(previousResult, previousBatches, completedBatch, this.batchResult(job, images, failed, started), 'failed')
+      current.result = mergeGenerationBatch(previousResult, previousBatches, completedBatch, this.batchResult(current, images, failed, started), 'failed')
       await this.db.put('jobs', current)
     }
   }
@@ -3600,7 +4017,7 @@ class BrowserRuntime implements StudioRuntime {
       protocol: job.protocol || imageModelProtocol(job.model) || '',
       mode: job.mode,
       model: job.model,
-      requested: job.count,
+      requested: Math.max(Number(job.count) || 1, images.length + failures.length),
       concurrency: job.concurrency,
       succeeded: images.length,
       failed: failures.length,
@@ -3615,7 +4032,7 @@ class BrowserRuntime implements StudioRuntime {
     let lastErr: any = null
     for (let attempt = 1; attempt <= maxRetries + 1; attempt += 1) {
       try {
-        const generated = await this.generateOne(job, payload)
+        const generated = await this.generateBatchItems(job, payload, index)
         return { ...generated, attempts: attempt, index }
       } catch (err: any) {
         lastErr = err
@@ -3627,94 +4044,525 @@ class BrowserRuntime implements StudioRuntime {
     throw lastErr
   }
 
-  private async generateOne(job: Record<string, any>, payload: Record<string, any>): Promise<{ blob: Blob; protocol: string; remoteUrl?: string }> {
+  private async resolveImageRefToBlob(ref: GeminiImageReference, signal: AbortSignal): Promise<{ blob: Blob; remoteUrl?: string }> {
+    if (ref.kind === 'inline') {
+      return { blob: blobFromBase64(ref.data, ref.mimeType) }
+    }
+    try {
+      const imageResponse = await fetch(ref.url, { credentials: 'omit', signal })
+      if (!imageResponse.ok) throw await this.generationError(imageResponse)
+      return { blob: await ensureTypedImageBlob(await imageResponse.blob()), remoteUrl: ref.url }
+    } catch (dlErr: any) {
+      if (dlErr instanceof TypeError && !signal.aborted) {
+        return { blob: new Blob([]), remoteUrl: ref.url }
+      }
+      throw dlErr
+    }
+  }
+
+  private async extractOpenAiImageItems(data: any, signal: AbortSignal): Promise<Array<{ blob: Blob; remoteUrl?: string }>> {
+    const rawList = Array.isArray(data?.data)
+      ? data.data
+      : Array.isArray(data?.images)
+        ? data.images
+        : Array.isArray(data?.output)
+          ? data.output
+          : (plainRecord(data?.result) && Array.isArray(data.result.data) ? data.result.data : [])
+    const out: Array<{ blob: Blob; remoteUrl?: string }> = []
+    const seenUrls = new Set<string>()
+    for (const item of rawList) {
+      if (typeof item === 'string') {
+        const u = httpUrl(item)
+        if (u && !seenUrls.has(u)) {
+          seenUrls.add(u)
+          out.push(await this.resolveImageRefToBlob({ kind: 'url', url: u }, signal))
+        }
+        continue
+      }
+      if (!plainRecord(item)) continue
+      if (typeof item.b64_json === 'string' && item.b64_json) {
+        const rUrl = httpUrl(item.url)
+        if (rUrl) seenUrls.add(rUrl)
+        out.push({ blob: blobFromBase64(item.b64_json), remoteUrl: rUrl })
+        continue
+      }
+      const u = httpUrl(item.url || item.image_url)
+      if (u && !seenUrls.has(u)) {
+        seenUrls.add(u)
+        out.push(await this.resolveImageRefToBlob({ kind: 'url', url: u }, signal))
+      }
+    }
+    if (!out.length && Array.isArray(data?.candidates)) {
+      for (const ref of geminiImageReferences(data)) {
+        out.push(await this.resolveImageRefToBlob(ref, signal))
+      }
+    }
+    const gridUrl = httpUrl(data?.grid_image_url)
+    if (gridUrl && !seenUrls.has(gridUrl)) {
+      try {
+        out.push(await this.resolveImageRefToBlob({ kind: 'url', url: gridUrl }, signal))
+      } catch {}
+    }
+    return out
+  }
+
+  private async pollAsyncImageTask(
+    jobId: string,
+    connection: StoredConnection,
+    apiKey: string,
+    taskId: string,
+    signal: AbortSignal,
+  ): Promise<Array<{ blob: Blob; remoteUrl?: string }>> {
+    const pollInterval = String(connection.default_model || '').toLowerCase().includes('midjourney') ? 3200 : 2200
+    let pollErrors = 0
+    for (let step = 0; step < 320; step += 1) {
+      await new Promise((resolve, reject) => {
+        const t = window.setTimeout(resolve, pollInterval)
+        signal.addEventListener('abort', () => { window.clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')) }, { once: true })
+      })
+      let state: any
+      try {
+        const pollRes = await fetch(apiUrl(connection.base_url, `/v1/images/tasks/${encodeURIComponent(taskId)}`), {
+          headers: authHeaders(connection.base_url, apiKey, { Accept: 'application/json' }),
+          credentials: authCredentials(connection.base_url),
+          signal,
+        })
+        if (!pollRes.ok) {
+          if (pollRes.status === 429 || pollRes.status >= 500) {
+            pollErrors += 1
+            if (pollErrors < 8) continue
+          }
+          throw await this.generationError(pollRes)
+        }
+        state = await pollRes.json()
+        pollErrors = 0
+      } catch (err: any) {
+        if (signal.aborted) throw err
+        if (err instanceof TypeError && pollErrors < 8) {
+          pollErrors += 1
+          continue
+        }
+        throw err
+      }
+      const st = String(state?.status || state?.state || '').trim().toLowerCase()
+      const prog = state?.progress !== undefined && state?.progress !== null && String(state.progress) !== ''
+        ? ` progress=${String(state.progress).replace(/%+$/, '')}%`
+        : ''
+      if (jobId) {
+        const cur = await this.db.get('jobs', jobId) as Record<string, any> | undefined
+        if (cur) {
+          cur.progress = [...(cur.progress || []).slice(-30), `[polling] task_id=${taskId} status=${st || 'running'}${prog}`]
+          cur.updated_at = nowIso()
+          await this.db.put('jobs', cur)
+        }
+      }
+      if (['completed', 'succeeded', 'success', 'done', 'finished'].includes(st)) {
+        const extracted = await this.extractOpenAiImageItems(state, signal)
+        if (!extracted.length) throw new Error('异步生图任务已完成，但响应中没有可读取的图片数据或链接')
+        return extracted
+      }
+      if (['failed', 'error', 'cancelled', 'canceled', 'expired', 'rejected'].includes(st)) {
+        const errMsg = plainRecord(state?.error) ? state.error.message : (state?.error || state?.fail_reason || `异步生图任务失败 (${st})`)
+        throw new Error(String(errMsg))
+      }
+    }
+    throw new Error(`异步生图任务轮询超时 (task_id=${taskId})`)
+  }
+
+  private async generateBatchItems(
+    job: Record<string, any>,
+    payload: Record<string, any>,
+    slotIndex: number,
+  ): Promise<{ items: Array<{ blob: Blob; remoteUrl?: string }>; protocol: string }> {
     const { connection, apiKey } = await this.resolveConnection(job.connection_id, job.model)
-    const protocol = String(payload.protocol || (connection.m2a_protocol ? 'm2a' : imageModelProtocol(job.model) || 'openai'))
+    const rawProto = String(payload.protocol || connection.image_protocol || 'auto').trim().toLowerCase()
     const delivery = String(payload.delivery || 'auto').toLowerCase()
     const outputFormat = String(payload.output_format || 'auto').toLowerCase()
+    const taskFlag = String(payload.task || '').trim().toLowerCase()
+    const isUpscale = taskFlag === 'upscale'
+    const background = String(payload.background || 'auto').trim().toLowerCase()
+    const thinkingLevel = String(payload.thinking_level || 'auto').trim().toLowerCase()
+    const googleSearch = Boolean(payload.google_search)
+    const imageSearch = Boolean(payload.image_search)
+    const youtubeUrl = String(payload.youtube_url || '').trim()
+    const extraBody: Record<string, any> = plainRecord(payload._extra_body) ? payload._extra_body : {}
+
     const timeoutMs = Math.max(120_000, Math.min(1_800_000, Number(payload.timeout || 600) * 1000))
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
     try {
       const inputImages = Array.isArray(payload.input_images) ? payload.input_images as string[] : []
       const inputImageBlobs = Array.isArray(payload.input_image_blobs) ? payload.input_image_blobs as Blob[] : []
-      if (protocol === 'gemini') {
-        const parts: Array<Record<string, any>> = [{ text: job.prompt }]
-        for (const inputImage of inputImages) {
-          const [header, data] = inputImage.split(',', 2)
-          parts.push({ inlineData: { mimeType: header.match(/^data:([^;]+)/)?.[1] || 'image/png', data } })
+      const inputFiles = Array.isArray(payload.input_files)
+        ? (payload.input_files as string[]).filter(Boolean)
+        : (payload.input_file ? [String(payload.input_file)] : [])
+      const inputVideos = Array.isArray(payload.input_videos)
+        ? (payload.input_videos as string[]).filter(Boolean)
+        : (payload.input_video ? [String(payload.input_video)] : [])
+      const hasMask = Boolean(payload.mask_image && !['gif', 'svg'].includes(outputFormat))
+      const lowerBase = String(connection.base_url || '').toLowerCase()
+      const nativeHint = imageModelProtocol(job.model)
+
+      const fallbackSyncProtocol = (): 'gemini-native' | 'openai-images' | 'openai-chat' => {
+        if (lowerBase.includes('googleapis.com')) return 'gemini-native'
+        if (lowerBase.includes('openrouter.ai')) return 'openai-chat'
+        if (nativeHint === 'gemini' || isUpscale || inputFiles.length || inputVideos.length || youtubeUrl || thinkingLevel !== 'auto' || googleSearch || imageSearch) {
+          return 'gemini-native'
         }
-        const imageSettings = normalizeGeminiImageConfig(job, String(job.size || ''))
+        return 'openai-images'
+      }
+
+      const tryAsyncFirst = rawProto === 'async-tasks' || (rawProto === 'auto' && !isDirectSyncImageHost(connection.base_url))
+
+      if (tryAsyncFirst) {
+        try {
+          const hasBinary = Boolean(inputImageBlobs.length || hasMask || inputFiles.some((f) => f.startsWith('data:')) || inputVideos.some((v) => v.startsWith('data:')))
+          let submitRes: Response
+          if (hasBinary) {
+            const form = new FormData()
+            form.set('model', job.model)
+            form.set('n', '1')
+            if (!isUpscale && job.prompt) form.set('prompt', job.prompt)
+            if (taskFlag) form.set('task', taskFlag)
+            if (!isUpscale) {
+              if (job.size) form.set('size', String(job.size))
+              if (job.aspect_ratio) form.set('aspect_ratio', String(job.aspect_ratio))
+            }
+            if (job.image_size) form.set('image_size', String(job.image_size))
+            if (payload.quality && payload.quality !== 'auto') form.set('quality', String(payload.quality))
+            if (background && background !== 'auto') form.set('background', background)
+            if (outputFormat !== 'auto') {
+              form.set('output_format', outputFormat)
+              if (outputFormat === 'gif') {
+                if (payload.frame_count) form.set('frame_count', String(payload.frame_count))
+                if (payload.frame_duration_ms) form.set('frame_duration_ms', String(payload.frame_duration_ms))
+                if (payload.gif_only !== false) form.set('gif_only', 'true')
+              }
+            }
+            if (thinkingLevel && thinkingLevel !== 'auto') form.set('thinking_level', thinkingLevel)
+            if (googleSearch) form.set('google_search', 'true')
+            if (imageSearch) form.set('image_search', 'true')
+            if (youtubeUrl) form.set('youtube_url', youtubeUrl)
+            for (const [ek, ev] of Object.entries(extraBody)) {
+              if (ek !== 'model' && ev !== undefined && ev !== null && !form.has(ek)) {
+                form.set(ek, typeof ev === 'object' ? JSON.stringify(ev) : String(ev))
+              }
+            }
+            inputImageBlobs.forEach((image, idx) => {
+              const ext = image.type.includes('webp') ? 'webp' : image.type.includes('png') ? 'png' : 'jpg'
+              form.append('image', image, `reference-${idx + 1}.${ext}`)
+            })
+            if (hasMask) {
+              const maskBlob = await inputImageBlob(String(payload.mask_image), 0)
+              form.append('mask', maskBlob, 'mask.png')
+            }
+            for (let fi = 0; fi < inputFiles.length; fi += 1) {
+              const parsed = this.parseDataUrlBlob(inputFiles[fi], `document-${fi + 1}`)
+              if (parsed) form.append('file', parsed.blob, parsed.filename)
+            }
+            for (let vi = 0; vi < inputVideos.length; vi += 1) {
+              const parsed = this.parseDataUrlBlob(inputVideos[vi], `clip-${vi + 1}`)
+              if (parsed) form.append('video', parsed.blob, parsed.filename)
+            }
+            submitRes = await fetch(apiUrl(connection.base_url, '/v1/images/tasks'), {
+              method: 'POST',
+              headers: authHeaders(connection.base_url, apiKey),
+              body: form,
+              credentials: authCredentials(connection.base_url),
+              signal: controller.signal,
+            })
+          } else {
+            const asyncBody: Record<string, any> = {
+              model: job.model,
+              n: 1,
+              ...(!isUpscale && job.prompt ? { prompt: job.prompt } : {}),
+              ...(taskFlag ? { task: taskFlag } : {}),
+              ...(!isUpscale && job.size ? { size: job.size } : {}),
+              ...(!isUpscale && job.aspect_ratio ? { aspect_ratio: job.aspect_ratio } : {}),
+              ...(job.image_size ? { image_size: job.image_size } : {}),
+              ...(payload.quality && payload.quality !== 'auto' ? { quality: payload.quality } : {}),
+              ...(background && background !== 'auto' ? { background } : {}),
+              ...(outputFormat !== 'auto' ? { output_format: outputFormat } : {}),
+              ...(outputFormat === 'gif' ? {
+                ...(payload.frame_count ? { frame_count: Number(payload.frame_count) } : {}),
+                ...(payload.frame_duration_ms ? { frame_duration_ms: Number(payload.frame_duration_ms) } : {}),
+                ...(payload.gif_only !== false ? { gif_only: true } : {}),
+              } : {}),
+              ...(thinkingLevel && thinkingLevel !== 'auto' ? { thinking_level: thinkingLevel } : {}),
+              ...(googleSearch ? { google_search: true } : {}),
+              ...(imageSearch ? { image_search: true } : {}),
+              ...(youtubeUrl ? { youtube_url: youtubeUrl } : {}),
+              ...extraBody,
+            }
+            submitRes = await fetch(apiUrl(connection.base_url, '/v1/images/tasks'), {
+              method: 'POST',
+              headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
+              body: JSON.stringify(asyncBody),
+              credentials: authCredentials(connection.base_url),
+              signal: controller.signal,
+            })
+          }
+
+          if (!submitRes.ok) {
+            const status = submitRes.status
+            const err = await responseError(submitRes)
+            const msgLow = err.message.toLowerCase()
+            const endpointMissing = [404, 405, 501].includes(status)
+              || ([400, 422].includes(status) && (msgLow.includes('not found') || msgLow.includes('invalid url') || msgLow.includes('no route') || msgLow.includes('仅开放')))
+            if (rawProto === 'auto' && endpointMissing) {
+              throw { _fallbackToSync: true }
+            }
+            if (status === 429 || status >= 500) (err as any).transient = true
+            throw err
+          }
+
+          const created = await submitRes.json()
+          const taskId = String(created?.id || created?.task_id || created?.data?.id || '').trim()
+          if (!taskId) {
+            const immediateItems = await this.extractOpenAiImageItems(created, controller.signal)
+            if (immediateItems.length) {
+              return { items: immediateItems, protocol: 'async-tasks' }
+            }
+            if (rawProto === 'auto') throw { _fallbackToSync: true }
+            throw new Error('异步任务接口未返回 task_id')
+          }
+
+          if (Number(job.count) === 1 && slotIndex === 1) {
+            const cur = await this.db.get('jobs', job.id) as Record<string, any> | undefined
+            if (cur) {
+              cur.remote_task_id = taskId
+              cur.protocol = 'async-tasks'
+              cur.progress = [`[submitted] task_id=${taskId}`]
+              await this.db.put('jobs', cur)
+            }
+          }
+          const polledItems = await this.pollAsyncImageTask(Number(job.count) === 1 ? String(job.id) : '', connection, apiKey, taskId, controller.signal)
+          return { items: polledItems, protocol: 'async-tasks' }
+        } catch (asyncErr: any) {
+          if (!asyncErr?._fallbackToSync) throw asyncErr
+        }
+      }
+
+      const concreteProto = (rawProto === 'auto' || rawProto === 'async-tasks')
+        ? fallbackSyncProtocol()
+        : (rawProto === 'gemini' ? 'gemini-native' : rawProto === 'openai' ? 'openai-images' : rawProto)
+
+      if (concreteProto === 'gemini-native') {
+        const parts: Array<Record<string, any>> = []
+        if (youtubeUrl) {
+          parts.push({ fileData: { mimeType: 'video/mp4', fileUri: youtubeUrl } })
+        }
+        for (const vData of inputVideos) {
+          if (vData.startsWith('data:')) {
+            const [hdr, b64] = vData.split(',', 2)
+            parts.push({ inlineData: { mimeType: hdr.match(/^data:([^;]+)/)?.[1] || 'video/mp4', data: b64 } })
+          } else if (/^https?:\/\//i.test(vData)) {
+            parts.push({ fileData: { mimeType: 'video/mp4', fileUri: vData } })
+          }
+        }
+        for (const fData of inputFiles) {
+          if (fData.startsWith('data:')) {
+            const [hdr, b64] = fData.split(',', 2)
+            parts.push({ inlineData: { mimeType: hdr.match(/^data:([^;]+)/)?.[1] || 'application/pdf', data: b64 } })
+          } else if (/^https?:\/\//i.test(fData)) {
+            parts.push({ fileData: { mimeType: 'application/pdf', fileUri: fData } })
+          }
+        }
+        for (let idxImg = 0; idxImg < inputImages.length; idxImg += 1) {
+          const inputImage = inputImages[idxImg]
+          const [header, data] = inputImage.split(',', 2)
+          const partObj: Record<string, any> = {
+            inlineData: { mimeType: header.match(/^data:([^;]+)/)?.[1] || 'image/png', data },
+          }
+          if (hasMask && idxImg === 0) {
+            partObj.imageMetadata = { referenceType: 'BASE_IMAGE' }
+          }
+          parts.push(partObj)
+        }
+        if (hasMask) {
+          const [mHdr, mData] = String(payload.mask_image).split(',', 2)
+          parts.push({
+            inlineData: { mimeType: mHdr.match(/^data:([^;]+)/)?.[1] || 'image/png', data: mData },
+            imageMetadata: { referenceType: 'MASK' },
+          })
+        }
+        if (!isUpscale && job.prompt) {
+          parts.push({ text: job.prompt })
+        }
+
+        const imageSettings = isUpscale
+          ? { aspect_ratio: '', image_size: String(job.image_size || '4K').toUpperCase() }
+          : normalizeGeminiImageConfig(job, String(job.size || ''))
         const imageConfig: Record<string, string> = {}
-        if (imageSettings.aspect_ratio) imageConfig.aspectRatio = imageSettings.aspect_ratio
+        if (!isUpscale && imageSettings.aspect_ratio) imageConfig.aspectRatio = imageSettings.aspect_ratio
         if (imageSettings.image_size) imageConfig.imageSize = imageSettings.image_size
+        if (background && background !== 'auto') imageConfig.background = background.toUpperCase()
+        if (isUpscale) imageConfig.task = 'UPSCALE'
+        else if (taskFlag === 'svg_layering' || outputFormat === 'svg') imageConfig.task = 'SVG_LAYERING'
+
         const generationConfig: Record<string, any> = {}
         if (delivery === 'url') generationConfig.responseModalities = ['TEXT']
-        else if (delivery === 'b64') generationConfig.responseModalities = ['IMAGE']
+        else if (delivery === 'b64' || outputFormat === 'svg' || isUpscale) generationConfig.responseModalities = ['IMAGE']
         if (Object.keys(imageConfig).length) generationConfig.imageConfig = imageConfig
+        if (!isUpscale && thinkingLevel && thinkingLevel !== 'auto') {
+          generationConfig.thinkingConfig = { thinkingLevel: thinkingLevel.toUpperCase() }
+        }
+        if (outputFormat === 'png' || background === 'transparent') {
+          generationConfig.responseFormat = { image: { mimeType: 'IMAGE_PNG' } }
+        }
+
+        const geminiBody: Record<string, any> = {
+          contents: [{ role: 'user', parts }],
+          ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
+          ...(!isUpscale && (googleSearch || imageSearch)
+            ? {
+                tools: [
+                  imageSearch
+                    ? { googleSearch: { searchTypes: { webSearch: {}, imageSearch: {} } } }
+                    : { googleSearch: {} },
+                ],
+              }
+            : {}),
+          ...(outputFormat !== 'auto' ? { output_format: outputFormat } : {}),
+          ...extraBody,
+        }
         const headers = geminiAuthHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' })
         const response = await fetch(apiUrl(connection.base_url, `/v1beta/models/${encodeURIComponent(job.model)}:generateContent`), {
           method: 'POST',
           headers,
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts }],
-            ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
-            ...(outputFormat !== 'auto' ? { output_format: outputFormat } : {}),
-          }),
+          body: JSON.stringify(geminiBody),
           credentials: authCredentials(connection.base_url),
           signal: controller.signal,
         })
         if (!response.ok) throw await this.generationError(response)
         const data = await response.json()
-        const image = geminiImageReference(data)
-        if (image?.kind === 'inline') return { blob: blobFromBase64(image.data, image.mimeType), protocol: 'gemini' }
-        if (image?.kind === 'url') {
-          try {
-            const imageResponse = await fetch(image.url, { credentials: 'omit', signal: controller.signal })
-            if (!imageResponse.ok) throw await this.generationError(imageResponse)
-            return { blob: await ensureTypedImageBlob(await imageResponse.blob()), protocol: 'gemini', remoteUrl: image.url }
-          } catch (dlErr: any) {
-            if (dlErr instanceof TypeError && !controller.signal.aborted) {
-              return { blob: new Blob([]), protocol: 'gemini', remoteUrl: image.url }
-            }
-            throw dlErr
-          }
+        const refs = geminiImageReferences(data)
+        if (!refs.length) throw new Error('Gemini 响应中没有可用的图片数据或链接')
+        const resolvedItems: Array<{ blob: Blob; remoteUrl?: string }> = []
+        for (const ref of refs) {
+          resolvedItems.push(await this.resolveImageRefToBlob(ref, controller.signal))
         }
-        throw new Error('Gemini 响应中没有可用的图片数据或链接')
+        return { items: resolvedItems, protocol: 'gemini-native' }
       }
 
-      let response: Response
-      if (protocol === 'm2a') {
-        response = await fetch(apiUrl(connection.base_url, '/v1/images/generations'), {
+      if (concreteProto === 'openai-chat') {
+        const contentBlocks: Array<Record<string, any>> = []
+        if (job.prompt) contentBlocks.push({ type: 'text', text: job.prompt })
+        for (const durl of inputImages) {
+          contentBlocks.push({ type: 'image_url', image_url: { url: durl } })
+        }
+        const chatBody: Record<string, any> = {
+          model: job.model,
+          messages: [{ role: 'user', content: inputImages.length ? contentBlocks : job.prompt }],
+          stream: false,
+          ...(job.size ? { size: job.size } : {}),
+          ...(job.aspect_ratio ? { aspect_ratio: job.aspect_ratio } : {}),
+          ...(job.image_size ? { image_size: job.image_size } : {}),
+          ...(outputFormat !== 'auto' ? { output_format: outputFormat } : {}),
+          ...extraBody,
+        }
+        const res = await fetch(apiUrl(connection.base_url, '/v1/chat/completions'), {
           method: 'POST',
-          headers: authHeaders(connection.base_url, apiKey, { 'X-Media2API-Protocol': 'MEDIA2API', 'Content-Type': 'application/json' }),
-          body: JSON.stringify({
-            model: job.model,
-            prompt: job.prompt,
-            n: 1,
-            ...(job.size ? { size: job.size } : {}),
-            ...(job.aspect_ratio ? { aspect_ratio: job.aspect_ratio } : {}),
-            ...(job.image_size ? { image_size: job.image_size } : {}),
-            ...(payload.quality ? { quality: payload.quality } : {}),
-            ...(outputFormat !== 'auto' ? { output_format: outputFormat } : {}),
-            ...(delivery === 'url' ? { response_format: 'url' } : delivery === 'b64' ? { response_format: 'b64_json' } : {}),
-            ...(inputImages.length ? { reference_images: inputImages } : {}),
-          }),
+          headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify(chatBody),
           credentials: authCredentials(connection.base_url),
           signal: controller.signal,
         })
-      } else if (inputImageBlobs.length) {
+        if (!res.ok) throw await this.generationError(res)
+        const data = await res.json()
+        const msg = data?.choices?.[0]?.message || {}
+        const refs: GeminiImageReference[] = []
+        if (Array.isArray(msg.images)) {
+          for (const im of msg.images) {
+            const u = String(im?.image_url?.url || im?.url || '').trim()
+            if (u.startsWith('data:image/')) {
+              const [hdr, b64] = u.split(',', 2)
+              if (b64) refs.push({ kind: 'inline', mimeType: hdr.match(/^data:([^;]+)/)?.[1] || 'image/png', data: b64 })
+            } else if (httpUrl(u)) {
+              refs.push({ kind: 'url', url: httpUrl(u) })
+            }
+          }
+        }
+        if (Array.isArray(msg.content)) {
+          for (const part of msg.content) {
+            const u = String(part?.image_url?.url || '').trim()
+            if (u.startsWith('data:image/')) {
+              const [hdr, b64] = u.split(',', 2)
+              if (b64) refs.push({ kind: 'inline', mimeType: hdr.match(/^data:([^;]+)/)?.[1] || 'image/png', data: b64 })
+            } else if (httpUrl(u)) {
+              refs.push({ kind: 'url', url: httpUrl(u) })
+            } else if (typeof part?.text === 'string') {
+              refs.push(...extractTextImageReferences(part.text))
+            }
+          }
+        } else if (typeof msg.content === 'string') {
+          refs.push(...extractTextImageReferences(msg.content))
+        }
+        if (!refs.length) throw new Error('Chat 生图响应中未找到图片数据或链接')
+        const items: Array<{ blob: Blob; remoteUrl?: string }> = []
+        for (const r of refs) items.push(await this.resolveImageRefToBlob(r, controller.signal))
+        return { items, protocol: 'openai-chat' }
+      }
+
+      if (concreteProto === 'openai-responses') {
+        const blocks: Array<Record<string, any>> = []
+        if (job.prompt) blocks.push({ type: 'input_text', text: job.prompt })
+        for (const durl of inputImages) {
+          blocks.push({ type: 'input_image', image_url: durl })
+        }
+        const toolCfg: Record<string, any> = {
+          type: 'image_generation',
+          ...(job.size ? { size: job.size } : {}),
+          ...(outputFormat !== 'auto' && !['gif', 'svg'].includes(outputFormat) ? { output_format: outputFormat } : {}),
+          ...(payload.quality && payload.quality !== 'auto' ? { quality: payload.quality } : {}),
+          ...(background && background !== 'auto' ? { background } : {}),
+        }
+        const respBody: Record<string, any> = {
+          model: job.model,
+          input: inputImages.length ? [{ role: 'user', content: blocks }] : job.prompt,
+          tools: [toolCfg],
+          ...extraBody,
+        }
+        const res = await fetch(apiUrl(connection.base_url, '/v1/responses'), {
+          method: 'POST',
+          headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
+          body: JSON.stringify(respBody),
+          credentials: authCredentials(connection.base_url),
+          signal: controller.signal,
+        })
+        if (!res.ok) throw await this.generationError(res)
+        const data = await res.json()
+        const items: Array<{ blob: Blob; remoteUrl?: string }> = []
+        for (const outItem of Array.isArray(data?.output) ? data.output : []) {
+          if (outItem?.type === 'image_generation_call' && outItem.result) {
+            const val = String(outItem.result).trim()
+            if (httpUrl(val)) items.push(await this.resolveImageRefToBlob({ kind: 'url', url: httpUrl(val) }, controller.signal))
+            else items.push({ blob: blobFromBase64(val) })
+          }
+        }
+        if (!items.length) throw new Error('Responses 接口未返回 image_generation_call 图像结果')
+        return { items, protocol: 'openai-responses' }
+      }
+
+      let response: Response
+      if (inputImageBlobs.length || inputFiles.length || inputVideos.length) {
         const body = new FormData()
         body.set('model', job.model)
-        body.set('prompt', job.prompt)
+        if (!isUpscale && job.prompt) body.set('prompt', job.prompt)
         body.set('n', '1')
-        if (job.size) {
-          body.set('size', job.size)
-        } else {
-          if (job.aspect_ratio) body.set('aspect_ratio', String(job.aspect_ratio))
-          if (job.image_size) body.set('image_size', String(job.image_size))
+        if (taskFlag) body.set('task', taskFlag)
+        if (!isUpscale) {
+          if (job.size) {
+            body.set('size', job.size)
+          } else {
+            if (job.aspect_ratio) body.set('aspect_ratio', String(job.aspect_ratio))
+            if (job.image_size) body.set('image_size', String(job.image_size))
+          }
+        } else if (job.image_size) {
+          body.set('image_size', String(job.image_size))
         }
         if (payload.quality && payload.quality !== 'auto') body.set('quality', String(payload.quality))
+        if (background && background !== 'auto') body.set('background', background)
         if (delivery === 'url') body.set('response_format', 'url')
         else if (delivery === 'b64') body.set('response_format', 'b64_json')
         if (outputFormat !== 'auto') {
@@ -3725,16 +4573,37 @@ class BrowserRuntime implements StudioRuntime {
             if (payload.gif_only !== false) body.set('gif_only', 'true')
           }
         }
+        if (thinkingLevel && thinkingLevel !== 'auto') body.set('thinking_level', thinkingLevel)
+        if (googleSearch) body.set('google_search', 'true')
+        if (imageSearch) body.set('image_search', 'true')
+        if (youtubeUrl) body.set('youtube_url', youtubeUrl)
+        for (const [ek, ev] of Object.entries(extraBody)) {
+          if (ek !== 'model' && ev !== undefined && ev !== null && !body.has(ek)) {
+            body.set(ek, typeof ev === 'object' ? JSON.stringify(ev) : String(ev))
+          }
+        }
         inputImageBlobs.forEach((image, index) => {
           const extension = image.type.includes('webp') ? 'webp' : image.type.includes('png') ? 'png' : 'jpg'
           body.append('image', image, `reference-${index + 1}.${extension}`)
         })
-        if (payload.mask_image && !['gif', 'svg'].includes(outputFormat)) {
+        if (hasMask) {
           const maskBlob = await inputImageBlob(String(payload.mask_image), 0)
           body.append('mask', maskBlob, 'mask.png')
         }
+        for (let fi = 0; fi < inputFiles.length; fi += 1) {
+          const parsed = this.parseDataUrlBlob(inputFiles[fi], `document-${fi + 1}`)
+          if (parsed) body.append('file', parsed.blob, parsed.filename)
+        }
+        for (let vi = 0; vi < inputVideos.length; vi += 1) {
+          const parsed = this.parseDataUrlBlob(inputVideos[vi], `clip-${vi + 1}`)
+          if (parsed) body.append('video', parsed.blob, parsed.filename)
+        }
         response = await fetch(apiUrl(connection.base_url, '/v1/images/edits'), {
-          method: 'POST', headers: authHeaders(connection.base_url, apiKey), body, credentials: authCredentials(connection.base_url), signal: controller.signal,
+          method: 'POST',
+          headers: authHeaders(connection.base_url, apiKey),
+          body,
+          credentials: authCredentials(connection.base_url),
+          signal: controller.signal,
         })
       } else {
         response = await fetch(apiUrl(connection.base_url, '/v1/images/generations'), {
@@ -3742,17 +4611,26 @@ class BrowserRuntime implements StudioRuntime {
           headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             model: job.model,
-            prompt: job.prompt,
+            ...(!isUpscale && job.prompt ? { prompt: job.prompt } : {}),
             n: 1,
-            ...(job.size ? { size: job.size } : {}),
+            ...(taskFlag ? { task: taskFlag } : {}),
+            ...(!isUpscale && job.size ? { size: job.size } : {}),
+            ...(!isUpscale && job.aspect_ratio ? { aspect_ratio: job.aspect_ratio } : {}),
+            ...(job.image_size ? { image_size: job.image_size } : {}),
             ...(payload.quality && payload.quality !== 'auto' ? { quality: payload.quality } : {}),
+            ...(background && background !== 'auto' ? { background } : {}),
             ...(outputFormat !== 'auto' ? { output_format: outputFormat } : {}),
             ...(outputFormat === 'gif' ? {
               ...(payload.frame_count ? { frame_count: Number(payload.frame_count) } : {}),
               ...(payload.frame_duration_ms ? { frame_duration_ms: Number(payload.frame_duration_ms) } : {}),
               ...(payload.gif_only !== false ? { gif_only: true } : {}),
             } : {}),
+            ...(thinkingLevel && thinkingLevel !== 'auto' ? { thinking_level: thinkingLevel } : {}),
+            ...(googleSearch ? { google_search: true } : {}),
+            ...(imageSearch ? { image_search: true } : {}),
+            ...(youtubeUrl ? { youtube_url: youtubeUrl } : {}),
             ...(delivery === 'url' ? { response_format: 'url' } : delivery === 'b64' ? { response_format: 'b64_json' } : {}),
+            ...extraBody,
           }),
           credentials: authCredentials(connection.base_url),
           signal: controller.signal,
@@ -3760,26 +4638,9 @@ class BrowserRuntime implements StudioRuntime {
       }
       if (!response.ok) throw await this.generationError(response)
       const data = await response.json()
-      const items = Array.isArray(data?.data) ? data.data : []
-      const item = items[0]
-      if (!item || typeof item !== 'object') throw new Error('接口响应中没有 data[0] 图片对象')
-      if (typeof item.b64_json === 'string' && item.b64_json) {
-        return { blob: blobFromBase64(item.b64_json), protocol, remoteUrl: httpUrl(item.url) }
-      }
-      const imageUrl = httpUrl(item.url)
-      if (imageUrl) {
-        try {
-          const imageResponse = await fetch(imageUrl, { credentials: 'omit', signal: controller.signal })
-          if (!imageResponse.ok) throw await this.generationError(imageResponse)
-          return { blob: await ensureTypedImageBlob(await imageResponse.blob()), protocol, remoteUrl: imageUrl }
-        } catch (dlErr: any) {
-          if (dlErr instanceof TypeError && !controller.signal.aborted) {
-            return { blob: new Blob([]), protocol, remoteUrl: imageUrl }
-          }
-          throw dlErr
-        }
-      }
-      throw new Error('接口响应中没有可用的 Base64 图片或 HTTP(S) 图片地址')
+      const items = await this.extractOpenAiImageItems(data, controller.signal)
+      if (!items.length) throw new Error('接口响应中没有可用的 Base64 图片或 HTTP(S) 图片地址')
+      return { items, protocol: 'openai-images' }
     } catch (error: any) {
       if (error?.name === 'AbortError' || error instanceof TypeError) error.transient = true
       throw error
@@ -3950,13 +4811,17 @@ class BrowserRuntime implements StudioRuntime {
     const ratioRaw = String(rawArgs.aspect_ratio || '1:1').trim()
     const validRatio = IMAGE_RATIOS.includes(ratioRaw as ImageRatio) && ratioRaw !== 'auto' ? (ratioRaw as ImageRatio) : '1:1'
     const resRaw = String(rawArgs.resolution || '1K').trim().toUpperCase()
-    const validRes = (['1K', '2K', '4K'].includes(resRaw) ? resRaw : '1K') as ImageResolution
+    const validRes = (['512', '1K', '2K', '3K', '4K', '8K'].includes(resRaw) ? resRaw : '1K') as ImageResolution
     const preset = imageSizeFor(validRatio, validRes)
     const outFmtRaw = String(rawArgs.output_format || 'auto').trim().toLowerCase()
     const outFmt = ['auto', 'png', 'jpeg', 'webp', 'gif', 'svg'].includes(outFmtRaw) ? outFmtRaw : 'auto'
-    let targetModel = String(rawArgs.model || preferredImg || 'gpt-image-2.6').trim()
-    if ((outFmt === 'gif' || outFmt === 'svg') && !targetModel.toLowerCase().startsWith('gpt-image-2.6')) {
+    const bgRaw = String(rawArgs.background || 'auto').trim().toLowerCase()
+    const background = ['auto', 'transparent', 'opaque'].includes(bgRaw) ? bgRaw : 'auto'
+    let targetModel = String(rawArgs.model || preferredImg || DEFAULT_MODEL).trim()
+    if (outFmt === 'gif' && !targetModel.toLowerCase().startsWith('gpt-image-2.6')) {
       targetModel = 'gpt-image-2.6'
+    } else if (outFmt === 'svg' && !targetModel.toLowerCase().startsWith('gpt-image-2.6') && !isBanana3Family(targetModel)) {
+      targetModel = isBanana3Family(preferredImg) ? preferredImg : 'gpt-image-2.6'
     }
     const count = Math.max(1, Math.min(8, Math.round(Number(rawArgs.count) || 1)))
     const connId = String(rawArgs.connection_id || (targetModel === preferredImg ? preferredConn : '') || '').trim()
@@ -3978,6 +4843,7 @@ class BrowserRuntime implements StudioRuntime {
       submitted_aspect_ratio: validRatio,
       submitted_image_size: validRes,
       output_format: outFmt,
+      ...(background !== 'auto' ? { background } : {}),
       ...(refAssetIds.length ? { reference_asset_ids: refAssetIds } : {}),
       ...(refImageUrls.length ? { reference_images: refImageUrls } : {}),
       ...(outFmt === 'gif' ? {
@@ -4502,11 +5368,9 @@ class BrowserRuntime implements StudioRuntime {
       if (!session) return
       const snap = await this.settingsSnapshot()
       const preferredImg = extra.preferredImageModel
-        || (snap.keyring?.image_models || []).find((m: string) => ['gpt-image-2.6', 'gpt-image-2.5', 'gpt-image-2', 'seedream-5.5', 'nano-banana-pro'].includes(m))
         || snap.keyring?.image_models?.[0]
-        || 'gpt-image-2.6'
+        || DEFAULT_MODEL
       const preferredVid = extra.preferredVideoModel
-        || (snap.keyring?.video_models || []).find((m: string) => ['seedance2.6-flash', 'seedance2.6', 'seedance2.5', 'kling-4.5', 'pixverse-v7', 'gemini-omni-1.2-flash', 'muse-video', 'happywan'].includes(m))
         || snap.keyring?.video_models?.[0]
         || 'seedance2.6-flash'
       const tools = [
@@ -4537,22 +5401,23 @@ class BrowserRuntime implements StudioRuntime {
           type: 'function',
           function: {
             name: 'generate_image',
-            description: '在工作台中提交图片生成或参考图高保真编辑任务（异步立即返回任务卡片）。支持传入 reference_asset_ids 进行原图改字、去文字、局部修改与角色保持。gpt-image-2.6 原生支持 output_format="svg" 矢量图与 output_format="gif" 动图。',
+            description: '在工作台中提交图片生成或参考图高保真编辑任务（异步立即返回任务卡片）。支持传入 reference_asset_ids 进行原图改字、去文字、局部修改与角色保持；Banana 3 系列支持 8K、background="transparent" 透明底与多图层拆解、SVG；gpt-image-2.6 支持 SVG 与 GIF 动图。',
             parameters: {
               type: 'object',
               properties: {
                 prompt: { type: 'string', description: '详细的画面描述提示词；改图/改字时请锚定 @图1 仅描述增量修改并要求其余区域与 @图1 保持 100% 一致' },
-                model: { type: 'string', description: '可选图像模型，如 gpt-image-2.6、gpt-image-2、seedream-5.5、grok-imagine-image-2.0、nano-banana-pro' },
-                aspect_ratio: { type: 'string', description: '可选画面比例，如 1:1、16:9、9:16、4:3、3:4、3:2、2:3、21:9；改图时若不改画幅请传原图比例或留空' },
-                resolution: { type: 'string', enum: ['1K', '2K', '4K'], description: '清晰度档位，默认 1K' },
-                output_format: { type: 'string', enum: ['auto', 'png', 'jpeg', 'webp', 'gif', 'svg'], description: '输出格式；gif 与 svg 仅限 gpt-image-2.6 系列' },
+                model: { type: 'string', description: '可选图像模型 ID' },
+                aspect_ratio: { type: 'string', description: '可选画面比例，如 1:1、16:9、9:16、4:3、3:4、3:2、2:3、21:9、1:4、4:1、1:8、8:1；改图时若不改画幅请传原图比例或留空' },
+                resolution: { type: 'string', enum: ['512', '1K', '2K', '3K', '4K', '8K'], description: '清晰度档位，默认 1K（Banana 3 支持 8K）' },
+                output_format: { type: 'string', enum: ['auto', 'png', 'jpeg', 'webp', 'gif', 'svg'], description: '输出格式' },
+                background: { type: 'string', enum: ['auto', 'transparent', 'opaque'], description: '背景透明度（transparent 生成透明底 PNG 贴纸或分层素材）' },
                 frame_count: { type: 'integer', description: '可选：GIF 帧数（2-64，仅 output_format=gif 生效）' },
                 frame_duration_ms: { type: 'integer', description: '可选：GIF 单帧间隔毫秒（20-2000，仅 output_format=gif 生效）' },
                 count: { type: 'integer', description: '生成张数 (1-8)，默认 1' },
                 reference_asset_ids: {
                   type: 'array',
                   items: { type: 'string' },
-                  description: '必传（图生图/改图/改字/去文字/局部修改/保持角色一致）：需要发给生图模型的原图或参考图作品 ID 列表（按 @图1、@图2 顺序排列）。只要用户本轮附带了图片，或要求修改对话中已有图片/上一轮生成图，必须传入对应图片 ID！',
+                  description: '必传（图生图/改图/改字/去文字/局部修改/保持角色一致）：需要发给生图模型的原图或参考图作品 ID 列表（按 @图1、@图2 顺序排列）',
                 },
                 reference_images: {
                   type: 'array',
@@ -4586,25 +5451,25 @@ class BrowserRuntime implements StudioRuntime {
           type: 'function',
           function: {
             name: 'generate_video',
-            description: '提交视频生成、编辑、续拍延长或 2 倍视频超分任务（支持全系 19 款视频模型：文生视频、参考图、首尾帧、参考视频与参考音频）',
+            description: '提交视频生成、编辑、续拍延长或 2 倍视频超分任务（支持文生视频、参考图、首尾帧、参考视频与参考音频）',
             parameters: {
               type: 'object',
               properties: {
-                prompt: { type: 'string', description: '视频运镜、动作与光影提示词（Seedance 支持 @图1/@video1/@音频1，Muse 2.0 支持 @Image1/@Video1/@Audio1，MiniMax H3 支持 <Picture 1>/<Audio 1>；视频超分可省略）' },
-                model: { type: 'string', description: '可选视频模型 ID（如 seedance2.6-flash、seedance2.6、seedance2.5、kling-4.5、pixverse-v7、gemini-omni-1.2-flash、muse-video、happywan、happywan-fixed、seedance2.5-fixed、grok-imagine-video-1.5、wan-3.0、magi2、minimax-h3、视频超分）' },
-                task_mode: { type: 'string', enum: ['generate', 'edit', 'extend', 'upscale'], description: '模式：generate 常规生成、edit 视频编辑（seedance2.6*/2.5*）、extend 续拍延长（seedance2.6*/2.5/muse-video）、upscale 2倍超分（视频超分）' },
-                seconds: { type: 'integer', description: '视频时长秒数（如 4-60 秒，依模型上限自动裁剪）' },
+                prompt: { type: 'string', description: '视频运镜、动作与光影提示词（视频超分可省略）' },
+                model: { type: 'string', description: '可选视频模型 ID' },
+                task_mode: { type: 'string', enum: ['generate', 'edit', 'extend', 'upscale'], description: '模式：generate 常规生成、edit 视频编辑、extend 续拍延长、upscale 2倍超分' },
+                seconds: { type: 'integer', description: '视频时长秒数（部分模型支持 -1 自动时长）' },
                 resolution: { type: 'string', enum: ['360p', '480p', '720p', '768p', '1080p', '1088p', '1440p', '2k', '4k'] },
                 aspect_ratio: { type: 'string', description: '画幅比例（如 16:9、9:16、1:1、4:3、3:4、21:9）' },
                 reference_asset_ids: { type: 'array', items: { type: 'string' }, description: '工作台图片作品 ID 列表' },
                 reference_images: { type: 'array', items: { type: 'string' }, description: '公网 HTTPS 参考图片 URL 列表' },
-                reference_video_asset_ids: { type: 'array', items: { type: 'string' }, description: '工作台视频作品 ID 列表（Seedance / PixVerse V7 / HappyWan / Wan 3.0 / Muse 2.0 / 视频超分支持）' },
+                reference_video_asset_ids: { type: 'array', items: { type: 'string' }, description: '工作台视频作品 ID 列表' },
                 reference_videos: { type: 'array', items: { type: 'string' }, description: '公网 HTTPS 参考视频 URL 列表' },
                 reference_audios: { type: 'array', items: { type: 'string' }, description: '公网 HTTPS 参考音频 URL 列表' },
-                last_frame: { type: 'string', description: '可选尾帧图片 HTTPS URL（seedance2.6*/2.5/2.0、kling-4.5、happywan*、muse-video、grok-imagine-video-1.5 支持）' },
-                generate_audio: { type: 'boolean', description: '可选：原生音频开关（kling-4.5 / seedance2.5-fixed 支持，默认 true）' },
-                mute_voice: { type: 'boolean', description: '可选：Muse 2.0 人物静音开关（保留环境音与 BGM，默认 false）' },
-                style: { type: 'integer', description: 'MiniMax H3 戏剧风格（1/2 文戏，3/4 武戏）' },
+                last_frame: { type: 'string', description: '可选尾帧图片 HTTPS URL' },
+                generate_audio: { type: 'boolean', description: '可选：原生音频开关' },
+                mute_voice: { type: 'boolean', description: '可选：人物静音开关' },
+                style: { type: 'integer', description: 'MiniMax 戏剧风格（1/2 文戏，3/4 武戏）' },
                 seed: { type: 'integer', description: '随机种子（0-2147483647）' },
               },
               required: ['prompt'],
@@ -4637,32 +5502,55 @@ class BrowserRuntime implements StudioRuntime {
         : rawHistory
       const fallbackSessionImageIds = await this.mostRecentSessionImageIds(priorMessagesBeforeTurn, assistantId)
 
+      let hasVideoOrYoutubeInHistory = false
       const historyMsgs: Array<Record<string, any>> = []
       for (let hIdx = 0; hIdx < rawHistory.length; hIdx += 1) {
         const m = rawHistory[hIdx]
+        const rawText = String(m.content || '').trim()
+        if (m.role === 'user' && YOUTUBE_URL_RE.test(rawText)) {
+          hasVideoOrYoutubeInHistory = true
+        }
+        YOUTUBE_URL_RE.lastIndex = 0
         if (m.role === 'user' && Array.isArray(m.asset_ids) && m.asset_ids.length) {
           const parts: Array<Record<string, any>> = []
-          const assetDescs: string[] = []
+          const imgDescs: string[] = []
+          const vidDescs: string[] = []
           for (let aIdx = 0; aIdx < Math.min(8, m.asset_ids.length); aIdx += 1) {
             const aid = String(m.asset_ids[aIdx] || '').trim()
             if (!aid) continue
-            const ratioHint = await this.inferAssetRatio(aid)
-            assetDescs.push(`@图${aIdx + 1}=${aid}${ratioHint ? ` (原图比例 ${ratioHint})` : ''}`)
+            const rec = await this.db.get('images', aid) as StoredImage | undefined
+            if (rec?.media_type === 'video') {
+              hasVideoOrYoutubeInHistory = true
+              vidDescs.push(`@视频${vidDescs.length + 1}=${aid}`)
+            } else {
+              const ratioHint = await this.inferAssetRatio(aid)
+              imgDescs.push(`@图${imgDescs.length + 1}=${aid}${ratioHint ? ` (原图比例 ${ratioHint})` : ''}`)
+            }
           }
           const annotatedUserText = [
-            String(m.content || '').trim(),
-            assetDescs.length
-              ? `[本轮用户附带参考图作品 ID: ${assetDescs.join(', ')}；如需基于原图改图/改字/保持一致，必须在 generate_image 的 reference_asset_ids 中传入对应 ID]`
+            rawText,
+            imgDescs.length
+              ? `[本轮用户附带参考图作品 ID: ${imgDescs.join(', ')}；如需基于原图改图/改字/保持一致，必须在 generate_image 的 reference_asset_ids 中传入对应 ID]`
+              : '',
+            vidDescs.length
+              ? `[本轮用户附带视频作品 ID: ${vidDescs.join(', ')}；你可以直接观看并理解该视频画面与运镜内容（识视频），如需续拍/编辑/超分也可传入 generate_video 的 reference_video_asset_ids]`
               : '',
           ].filter(Boolean).join('\n\n')
           if (annotatedUserText) parts.push({ type: 'text', text: annotatedUserText })
           for (const aid of m.asset_ids.slice(0, 4)) {
-            const imgRec = await this.db.get('images', String(aid)) as StoredImage | undefined
-            if (imgRec?.blob && imgRec.blob.size) {
+            const assetRec = await this.db.get('images', String(aid)) as StoredImage | undefined
+            if (assetRec?.blob && assetRec.blob.size) {
               try {
-                const durl = await this.blobToDataUrl(imgRec.blob)
-                if (durl.startsWith('data:image/')) {
-                  parts.push({ type: 'image_url', image_url: { url: durl } })
+                if (assetRec.media_type === 'video' && assetRec.blob.size <= 35 * 1024 * 1024) {
+                  const vdurl = await this.blobToDataUrl(assetRec.blob)
+                  if (vdurl.startsWith('data:video/')) {
+                    parts.push({ type: 'video_url', video_url: { url: vdurl } })
+                  }
+                } else if (assetRec.media_type !== 'video') {
+                  const durl = await this.blobToDataUrl(assetRec.blob)
+                  if (durl.startsWith('data:image/')) {
+                    parts.push({ type: 'image_url', image_url: { url: durl } })
+                  }
                 }
               } catch {}
             }
@@ -4682,14 +5570,14 @@ class BrowserRuntime implements StudioRuntime {
             }
           }
           const annotatedAssistantText = [
-            String(m.content || '').trim(),
+            rawText,
             genDescs.length
               ? `[本轮已生成图片作品 ID: ${genDescs.join(', ')}；若用户后续要求在此生成图基础上改字/改细节，请将该 ID 传入 generate_image 的 reference_asset_ids]`
               : '',
           ].filter(Boolean).join('\n\n')
           historyMsgs.push({ role: 'assistant', content: annotatedAssistantText })
         } else {
-          historyMsgs.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })
+          historyMsgs.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: rawText })
         }
       }
       if (extra.isContinue && extra.continuePriorContent) {
@@ -4699,18 +5587,16 @@ class BrowserRuntime implements StudioRuntime {
           content: '请紧接你上一条回答末尾截断处直接继续往下输出，不要重复前文已输出内容，不要加开头寒暄，若前文在代码块内中断请自然闭合或续写。',
         })
       }
+      const systemPrompt = (
+        '你是「小恐龙 Agent」，小恐龙工作台内置的多模态创作助手，可自然解答问题、识图与识视频、读取网页、检索提示词库、查看工作台作品，并在用户需要时调用 generate_image 生图/改图、调用 generate_video 出视频。\n'
+        + '重要规则：\n'
+        + '1. 【参考图透传与高保真改图/改字（必须严格执行）】：对话中用户附带的图片与之前轮次生成的图片都带有作品 ID（如 `[本轮用户附带参考图作品 ID: @图1=xxx]` 或 `[本轮已生成图片作品 ID: yyy]`）。只要用户本轮上传了图片要求生图/改图，或在多轮追问中要求修改对话里的图片/上一轮刚生成的图（如改字、去文字、换背景、微调细节、保持角色或构图一致），调用 `generate_image` 时**必须将目标图片 ID 填入 `reference_asset_ids`**（按 `@图1`、`@图2` 顺序），把真实原图发给生图模型！仅当用户明确要求“完全不参考原图、全新画一个无关主题”时才设 `use_reference_images: false`。\n'
+        + '2. 当执行**改图、改字、去文字/去水印、局部修改**（`reference_asset_ids` 非空）时，**严禁把 `prompt` 写成脱离原图的泛泛文生图描述**！必须锚定 `@图1` 编写「高保持度增量修改指令」：① 明确仅将哪个具体位置的原文字/原元素修改为什么新内容（字体风格、字号透视与排版融入原画面）；② 明确要求“其余人物五官神态、姿态服饰、主体结构、排版构图、背景细节、光影色调与画风笔触必须与原图 @图1 保持 100% 一致，禁止重绘或改动任何未提及的区域”。除非用户明确要求改变画幅比例，否则保持原图比例（或留空 `aspect_ratio` 由工作台自动匹配）。\n'
+        + '3. 当用户需要生成多张独立图片（如 2 张、4 张）时，通过 `generate_image` 的 `count` 参数控制并发张数；此时 `prompt` 只描述单张独立画面的主体与构图，切勿在 `prompt` 内写“生成4张图/四宫格拼图”（除非用户明确要求单张多宫格拼图）。\n'
+        + '4. 支持透明底贴纸/分层素材（`background="transparent"`）、超清 8K（Banana 3 系列 `resolution="8K"`）、矢量图（`output_format="svg"`）与循环动图（`output_format="gif"`）。普通问答请用清晰简洁的 Markdown 排版。'
+      )
       const messages: Array<Record<string, any>> = [
-        {
-          role: 'system',
-          content: (
-            '你是「小恐龙 Agent」，小恐龙工作台内置的多模态创作助手，可自然解答问题、读取网页、检索提示词库、查看工作台作品，并在用户需要时调用 generate_image 生图/改图、调用 generate_video 出视频。\n'
-            + '重要规则：\n'
-            + '1. 【参考图透传与高保真改图/改字（必须严格执行）】：对话中用户附带的图片与之前轮次生成的图片都带有作品 ID（如 `[本轮用户附带参考图作品 ID: @图1=xxx]` 或 `[本轮已生成图片作品 ID: yyy]`）。只要用户本轮上传了图片要求生图/改图，或在多轮追问中要求修改对话里的图片/上一轮刚生成的图（如改字、去文字、换背景、微调细节、保持角色或构图一致），调用 `generate_image` 时**必须将目标图片 ID 填入 `reference_asset_ids`**（按 `@图1`、`@图2` 顺序），把真实原图发给生图模型！仅当用户明确要求“完全不参考原图、全新画一个无关主题”时才设 `use_reference_images: false`。\n'
-            + '2. 当执行**改图、改字、去文字/去水印、局部修改**（`reference_asset_ids` 非空）时，**严禁把 `prompt` 写成脱离原图的泛泛文生图描述**！必须锚定 `@图1` 编写「高保持度增量修改指令」：① 明确仅将哪个具体位置的原文字/原元素修改为什么新内容（字体风格、字号透视与排版融入原画面）；② 明确要求“其余人物五官神态、姿态服饰、主体结构、排版构图、背景细节、光影色调与画风笔触必须与原图 @图1 保持 100% 一致，禁止重绘或改动任何未提及的区域”。除非用户明确要求改变画幅比例，否则保持原图比例（或留空 `aspect_ratio` 由工作台自动匹配）。\n'
-            + '3. 当用户需要生成多张独立图片（如 2 张、4 张）时，通过 `generate_image` 的 `count` 参数控制并发张数；此时 `prompt` 只描述单张独立画面的主体与构图，切勿在 `prompt` 内写“生成4张图/四宫格拼图”（除非用户明确要求单张多宫格拼图）。\n'
-            + '4. `gpt-image-2.6` 原生支持 `output_format="svg"`（矢量图，限纯文生图）与 `output_format="gif"`（多帧循环动图）；若用户同时要求 SVG 和 GIF 两种格式，请分别发起两次独立的 `generate_image` 调用。普通问答请用清晰简洁的 Markdown 排版。'
-          ),
-        },
+        { role: 'system', content: systemPrompt },
         ...historyMsgs,
       ]
       const createdJobs: Array<Record<string, any>> = []
@@ -4719,43 +5605,527 @@ class BrowserRuntime implements StudioRuntime {
       let accumulatedThinking = extra.isContinue ? String(extra.continuePriorThinking || '') : ''
 
       const effort = String(extra.reasoningEffort || 'auto').toLowerCase()
-      for (let step = 0; step < 4; step += 1) {
-        const reqBody: Record<string, any> = { model, messages, tools, stream: true }
-        if (effort && effort !== 'auto') {
-          reqBody.reasoning_effort = ['xhigh', 'max', 'ultra'].includes(effort) ? 'xhigh' : effort
+      const configuredChatProto = String(connection.chat_protocol || 'auto').toLowerCase()
+      const lowerBase = String(connection.base_url || '').toLowerCase()
+      let activeChatProto: 'openai-chat' | 'openai-responses' | 'gemini-native' | 'anthropic-messages' = (() => {
+        if (configuredChatProto === 'gemini-native' || configuredChatProto === 'anthropic-messages' || configuredChatProto === 'openai-responses' || configuredChatProto === 'openai-chat') {
+          return configuredChatProto
         }
+        if (lowerBase.includes('googleapis.com')) return 'gemini-native'
+        if (lowerBase.includes('anthropic.com')) return 'anthropic-messages'
+        if (hasVideoOrYoutubeInHistory && /^gemini-/i.test(model)) return 'gemini-native'
+        return 'openai-chat'
+      })()
+
+      for (let step = 0; step < 4; step += 1) {
         const stepTimeoutCtrl = new AbortController()
         const onOuterAbort = () => stepTimeoutCtrl.abort()
         controller.signal.addEventListener('abort', onOuterAbort, { once: true })
         const stepTimer = window.setTimeout(() => stepTimeoutCtrl.abort(), 110_000)
-        let res: Response
+
+        let stepRaw = ''
+        let stepReasoning = ''
+        const toolAccum = new Map<number, { id: string; type: string; thoughtSignature?: string; function: { name: string; arguments: string } }>()
+        let thinkStart = 0
+
+        const flushLiveUi = (nowMs = performance.now()) => {
+          const joinedContent = (extra.isContinue && step === 0 && accumulatedText)
+            ? `${accumulatedText}${stepRaw}`
+            : [accumulatedText, stepRaw].filter(Boolean).join('\n\n')
+          pushLivePatch({
+            thinking: [accumulatedThinking, stepReasoning].filter(Boolean).join('\n\n'),
+            thinking_seconds: thinkStart ? Math.round((nowMs - thinkStart) / 100) / 10 : 0,
+            thinking_done: Boolean(stepRaw || toolAccum.size),
+            content: joinedContent,
+          }, false)
+        }
+
         try {
-          const chatHeaders = authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' })
-          const chatCreds = authCredentials(connection.base_url)
-          res = await fetch(apiUrl(connection.base_url, '/v1/chat/completions'), {
-            method: 'POST',
-            headers: chatHeaders,
-            body: JSON.stringify(reqBody),
-            credentials: chatCreds,
-            signal: stepTimeoutCtrl.signal,
-          })
-          if (!res.ok && reqBody.reasoning_effort && [400, 422].includes(res.status)) {
-            delete reqBody.reasoning_effort
-            res = await fetch(apiUrl(connection.base_url, '/v1/chat/completions'), {
+          if (activeChatProto === 'gemini-native') {
+            const fnCallNameById = new Map<string, string>()
+            const geminiContents: Array<Record<string, any>> = []
+            for (const m of messages) {
+              if (m.role === 'system') continue
+              if (m.role === 'user') {
+                const gParts: Array<Record<string, any>> = []
+                const items = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content || '') }]
+                for (const it of items) {
+                  if (it?.type === 'text' && it.text) {
+                    const ytMatches = Array.from(String(it.text).matchAll(YOUTUBE_URL_RE))
+                    for (const ym of ytMatches) {
+                      gParts.push({ fileData: { mimeType: 'video/mp4', fileUri: ym[0] } })
+                    }
+                    gParts.push({ text: String(it.text) })
+                  } else if ((it?.type === 'image_url' && it.image_url?.url) || (it?.type === 'video_url' && it.video_url?.url)) {
+                    const durl = String(it.image_url?.url || it.video_url?.url || '')
+                    if (durl.startsWith('data:')) {
+                      const [hdr, b64] = durl.split(',', 2)
+                      gParts.push({ inlineData: { mimeType: hdr.match(/^data:([^;]+)/)?.[1] || 'image/png', data: b64 } })
+                    }
+                  }
+                }
+                if (gParts.length) geminiContents.push({ role: 'user', parts: gParts })
+              } else if (m.role === 'assistant') {
+                const gParts: Array<Record<string, any>> = []
+                if (m.content) gParts.push({ text: String(m.content) })
+                if (Array.isArray(m.tool_calls)) {
+                  for (const tc of m.tool_calls) {
+                    const tName = String(tc?.function?.name || '')
+                    if (tc?.id && tName) fnCallNameById.set(String(tc.id), tName)
+                    const parsedArgs = (() => { try { return JSON.parse(tc?.function?.arguments || '{}') } catch { return {} } })()
+                    gParts.push({
+                      functionCall: { name: tName, args: parsedArgs },
+                      ...(tc?.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
+                    })
+                  }
+                }
+                if (gParts.length) geminiContents.push({ role: 'model', parts: gParts })
+              } else if (m.role === 'tool') {
+                const fnName = fnCallNameById.get(String(m.tool_call_id || '')) || 'tool'
+                const parsedResp = (() => { try { return JSON.parse(m.content || '{}') } catch { return { result: String(m.content || '') } } })()
+                const respPart = { functionResponse: { name: fnName, response: parsedResp } }
+                const prev = geminiContents[geminiContents.length - 1]
+                if (prev && prev.role === 'user' && Array.isArray(prev.parts) && prev.parts.every((p: any) => Boolean(p.functionResponse))) {
+                  prev.parts.push(respPart)
+                } else {
+                  geminiContents.push({ role: 'user', parts: [respPart] })
+                }
+              }
+            }
+            const gBody: Record<string, any> = {
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: geminiContents,
+              tools: [{ functionDeclarations: tools.map((t) => t.function) }],
+            }
+            if (effort && effort !== 'auto') {
+              const gLevel = ['xhigh', 'max', 'ultra', 'high'].includes(effort) ? 'HIGH' : effort === 'medium' ? 'MEDIUM' : 'LOW'
+              gBody.generationConfig = { thinkingConfig: { includeThoughts: true, thinkingLevel: gLevel } }
+            }
+            let gRes = await fetch(apiUrl(connection.base_url, `/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`), {
+              method: 'POST',
+              headers: geminiAuthHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' }),
+              body: JSON.stringify(gBody),
+              credentials: authCredentials(connection.base_url),
+              signal: stepTimeoutCtrl.signal,
+            })
+            if (!gRes.ok && gBody.generationConfig && [400, 422].includes(gRes.status)) {
+              delete gBody.generationConfig
+              gRes = await fetch(apiUrl(connection.base_url, `/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`), {
+                method: 'POST',
+                headers: geminiAuthHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' }),
+                body: JSON.stringify(gBody),
+                credentials: authCredentials(connection.base_url),
+                signal: stepTimeoutCtrl.signal,
+              })
+            }
+            if (!gRes.ok) {
+              if (configuredChatProto === 'auto' && step === 0 && [404, 405, 501].includes(gRes.status)) {
+                activeChatProto = 'openai-chat'
+              } else {
+                throw await responseError(gRes)
+              }
+            } else {
+              const consumeGeminiChunk = (chunk: any) => {
+                const parts = chunk?.candidates?.[0]?.content?.parts
+                if (!Array.isArray(parts)) return
+                for (const p of parts) {
+                  if (p?.thought && typeof p.text === 'string' && p.text) {
+                    if (!thinkStart) thinkStart = performance.now()
+                    stepReasoning += p.text
+                  } else if (typeof p?.text === 'string' && p.text) {
+                    stepRaw += p.text
+                  } else if (p?.functionCall?.name) {
+                    const idx = toolAccum.size
+                    toolAccum.set(idx, {
+                      id: `call_${randomId().slice(0, 8)}`,
+                      type: 'function',
+                      ...(p.thoughtSignature ? { thoughtSignature: String(p.thoughtSignature) } : {}),
+                      function: {
+                        name: String(p.functionCall.name),
+                        arguments: JSON.stringify(p.functionCall.args || {}),
+                      },
+                    })
+                  }
+                }
+              }
+              const gCtype = (gRes.headers.get('Content-Type') || '').toLowerCase()
+              if (gCtype.includes('text/event-stream') && gRes.body) {
+                const reader = gRes.body.getReader()
+                let buf = ''
+                let lastFlush = 0
+                while (true) {
+                  const { value, done } = await reader.read()
+                  if (done) break
+                  buf += decoder.decode(value, { stream: true })
+                  const lines = buf.split('\n')
+                  buf = lines.pop() || ''
+                  for (const rawLine of lines) {
+                    const line = rawLine.trim()
+                    if (!line.startsWith('data:')) continue
+                    const dataStr = line.slice(5).trim()
+                    if (!dataStr || dataStr === '[DONE]') continue
+                    try { consumeGeminiChunk(JSON.parse(dataStr)) } catch {}
+                  }
+                  const nowMs = performance.now()
+                  if (nowMs - lastFlush >= 16) {
+                    lastFlush = nowMs
+                    flushLiveUi(nowMs)
+                  }
+                }
+              } else {
+                const gData = await gRes.json()
+                if (Array.isArray(gData)) gData.forEach(consumeGeminiChunk)
+                else consumeGeminiChunk(gData)
+              }
+            }
+          }
+
+          if (activeChatProto === 'anthropic-messages') {
+            const anthMsgs: Array<Record<string, any>> = []
+            for (const m of messages) {
+              if (m.role === 'system') continue
+              if (m.role === 'user') {
+                const blocks: Array<Record<string, any>> = []
+                const items = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content || '') }]
+                for (const it of items) {
+                  if (it?.type === 'text' && it.text) blocks.push({ type: 'text', text: String(it.text) })
+                  else if (it?.type === 'image_url' && String(it.image_url?.url || '').startsWith('data:image/')) {
+                    const [hdr, b64] = String(it.image_url.url).split(',', 2)
+                    blocks.push({ type: 'image', source: { type: 'base64', media_type: hdr.match(/^data:([^;]+)/)?.[1] || 'image/png', data: b64 } })
+                  }
+                }
+                if (blocks.length) anthMsgs.push({ role: 'user', content: blocks })
+              } else if (m.role === 'assistant') {
+                const blocks: Array<Record<string, any>> = []
+                if (m.content) blocks.push({ type: 'text', text: String(m.content) })
+                if (Array.isArray(m.tool_calls)) {
+                  for (const tc of m.tool_calls) {
+                    const parsedInput = (() => { try { return JSON.parse(tc?.function?.arguments || '{}') } catch { return {} } })()
+                    blocks.push({ type: 'tool_use', id: tc.id, name: tc.function.name, input: parsedInput })
+                  }
+                }
+                if (blocks.length) anthMsgs.push({ role: 'assistant', content: blocks })
+              } else if (m.role === 'tool') {
+                const resBlock = { type: 'tool_result', tool_use_id: m.tool_call_id, content: String(m.content || '') }
+                const prev = anthMsgs[anthMsgs.length - 1]
+                if (prev && prev.role === 'user' && Array.isArray(prev.content) && prev.content.every((b: any) => b.type === 'tool_result')) {
+                  prev.content.push(resBlock)
+                } else {
+                  anthMsgs.push({ role: 'user', content: [resBlock] })
+                }
+              }
+            }
+            const anthTools = tools.map((t) => ({
+              name: t.function.name,
+              description: t.function.description,
+              input_schema: t.function.parameters,
+            }))
+            const anthBody: Record<string, any> = {
+              model,
+              max_tokens: 8192,
+              system: systemPrompt,
+              messages: anthMsgs,
+              tools: anthTools,
+              stream: true,
+            }
+            if (step === 0 && effort && effort !== 'auto') {
+              const budget = ['xhigh', 'max', 'ultra'].includes(effort) ? 6144 : effort === 'high' ? 4096 : 2048
+              anthBody.thinking = { type: 'enabled', budget_tokens: budget }
+            }
+            let aRes = await fetch(apiUrl(connection.base_url, '/v1/messages'), {
+              method: 'POST',
+              headers: anthropicAuthHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' }),
+              body: JSON.stringify(anthBody),
+              credentials: authCredentials(connection.base_url),
+              signal: stepTimeoutCtrl.signal,
+            })
+            if (!aRes.ok && anthBody.thinking && [400, 422].includes(aRes.status)) {
+              delete anthBody.thinking
+              aRes = await fetch(apiUrl(connection.base_url, '/v1/messages'), {
+                method: 'POST',
+                headers: anthropicAuthHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' }),
+                body: JSON.stringify(anthBody),
+                credentials: authCredentials(connection.base_url),
+                signal: stepTimeoutCtrl.signal,
+              })
+            }
+            if (!aRes.ok) throw await responseError(aRes)
+            const aCtype = (aRes.headers.get('Content-Type') || '').toLowerCase()
+            if (aCtype.includes('text/event-stream') && aRes.body) {
+              const reader = aRes.body.getReader()
+              let buf = ''
+              let lastFlush = 0
+              while (true) {
+                const { value, done } = await reader.read()
+                if (done) break
+                buf += decoder.decode(value, { stream: true })
+                const lines = buf.split('\n')
+                buf = lines.pop() || ''
+                for (const rawLine of lines) {
+                  const line = rawLine.trim()
+                  if (!line.startsWith('data:')) continue
+                  const dataStr = line.slice(5).trim()
+                  if (!dataStr || dataStr === '[DONE]') continue
+                  try {
+                    const ev = JSON.parse(dataStr)
+                    if (ev?.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
+                      const idx = Number(ev.index || 0)
+                      toolAccum.set(idx, {
+                        id: String(ev.content_block.id || `call_${randomId().slice(0, 8)}`),
+                        type: 'function',
+                        function: { name: String(ev.content_block.name || ''), arguments: '' },
+                      })
+                    } else if (ev?.type === 'content_block_delta') {
+                      const d = ev.delta || {}
+                      if (d.type === 'thinking_delta' && d.thinking) {
+                        if (!thinkStart) thinkStart = performance.now()
+                        stepReasoning += String(d.thinking)
+                      } else if (d.type === 'text_delta' && d.text) {
+                        stepRaw += String(d.text)
+                      } else if (d.type === 'input_json_delta' && d.partial_json) {
+                        const cur = toolAccum.get(Number(ev.index || 0))
+                        if (cur) cur.function.arguments += String(d.partial_json)
+                      }
+                    }
+                  } catch {}
+                }
+                const nowMs = performance.now()
+                if (nowMs - lastFlush >= 16) {
+                  lastFlush = nowMs
+                  flushLiveUi(nowMs)
+                }
+              }
+            } else {
+              const aData = await aRes.json()
+              for (const blk of Array.isArray(aData?.content) ? aData.content : []) {
+                if (blk?.type === 'thinking' && blk.thinking) stepReasoning += String(blk.thinking)
+                else if (blk?.type === 'text' && blk.text) stepRaw += String(blk.text)
+                else if (blk?.type === 'tool_use' && blk.name) {
+                  toolAccum.set(toolAccum.size, {
+                    id: String(blk.id || `call_${randomId().slice(0, 8)}`),
+                    type: 'function',
+                    function: { name: String(blk.name), arguments: JSON.stringify(blk.input || {}) },
+                  })
+                }
+              }
+            }
+          } else if (activeChatProto === 'openai-responses') {
+            const respInput: Array<Record<string, any>> = []
+            for (const m of messages) {
+              if (m.role === 'system') continue
+              if (m.role === 'user') {
+                if (Array.isArray(m.content)) {
+                  const blocks: Array<Record<string, any>> = []
+                  for (const it of m.content) {
+                    if (it?.type === 'text' && it.text) blocks.push({ type: 'input_text', text: String(it.text) })
+                    else if (it?.type === 'image_url' && it.image_url?.url) blocks.push({ type: 'input_image', image_url: String(it.image_url.url) })
+                  }
+                  if (blocks.length) respInput.push({ role: 'user', content: blocks })
+                } else {
+                  respInput.push({ role: 'user', content: String(m.content || '') })
+                }
+              } else if (m.role === 'assistant') {
+                if (m.content) respInput.push({ role: 'assistant', content: String(m.content) })
+                if (Array.isArray(m.tool_calls)) {
+                  for (const tc of m.tool_calls) {
+                    respInput.push({
+                      type: 'function_call',
+                      call_id: tc.id,
+                      name: tc.function.name,
+                      arguments: tc.function.arguments || '{}',
+                    })
+                  }
+                }
+              } else if (m.role === 'tool') {
+                respInput.push({
+                  type: 'function_call_output',
+                  call_id: m.tool_call_id,
+                  output: String(m.content || ''),
+                })
+              }
+            }
+            const respTools = tools.map((t) => ({
+              type: 'function',
+              name: t.function.name,
+              description: t.function.description,
+              parameters: t.function.parameters,
+            }))
+            const rBody: Record<string, any> = {
+              model,
+              instructions: systemPrompt,
+              input: respInput,
+              tools: respTools,
+              stream: true,
+            }
+            if (effort && effort !== 'auto') {
+              rBody.reasoning = { effort: ['xhigh', 'max', 'ultra'].includes(effort) ? 'high' : effort, summary: 'auto' }
+            }
+            let rRes = await fetch(apiUrl(connection.base_url, '/v1/responses'), {
+              method: 'POST',
+              headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' }),
+              body: JSON.stringify(rBody),
+              credentials: authCredentials(connection.base_url),
+              signal: stepTimeoutCtrl.signal,
+            })
+            if (!rRes.ok && rBody.reasoning && [400, 422].includes(rRes.status)) {
+              delete rBody.reasoning
+              rRes = await fetch(apiUrl(connection.base_url, '/v1/responses'), {
+                method: 'POST',
+                headers: authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' }),
+                body: JSON.stringify(rBody),
+                credentials: authCredentials(connection.base_url),
+                signal: stepTimeoutCtrl.signal,
+              })
+            }
+            if (!rRes.ok) throw await responseError(rRes)
+            const rCtype = (rRes.headers.get('Content-Type') || '').toLowerCase()
+            if (rCtype.includes('text/event-stream') && rRes.body) {
+              const reader = rRes.body.getReader()
+              let buf = ''
+              let lastFlush = 0
+              while (true) {
+                const { value, done } = await reader.read()
+                if (done) break
+                buf += decoder.decode(value, { stream: true })
+                const lines = buf.split('\n')
+                buf = lines.pop() || ''
+                for (const rawLine of lines) {
+                  const line = rawLine.trim()
+                  if (!line.startsWith('data:')) continue
+                  const dataStr = line.slice(5).trim()
+                  if (!dataStr || dataStr === '[DONE]') continue
+                  try {
+                    const ev = JSON.parse(dataStr)
+                    if (ev?.type === 'response.output_text.delta' && ev.delta) {
+                      stepRaw += String(ev.delta)
+                    } else if ((ev?.type === 'response.reasoning_summary_text.delta' || ev?.type === 'response.reasoning_text.delta') && ev.delta) {
+                      if (!thinkStart) thinkStart = performance.now()
+                      stepReasoning += String(ev.delta)
+                    } else if (ev?.type === 'response.output_item.done' && ev.item?.type === 'function_call') {
+                      const idx = Number(ev.output_index ?? toolAccum.size)
+                      toolAccum.set(idx, {
+                        id: String(ev.item.call_id || ev.item.id || `call_${randomId().slice(0, 8)}`),
+                        type: 'function',
+                        function: { name: String(ev.item.name || ''), arguments: String(ev.item.arguments || '{}') },
+                      })
+                    }
+                  } catch {}
+                }
+                const nowMs = performance.now()
+                if (nowMs - lastFlush >= 16) {
+                  lastFlush = nowMs
+                  flushLiveUi(nowMs)
+                }
+              }
+            } else {
+              const rData = await rRes.json()
+              for (const item of Array.isArray(rData?.output) ? rData.output : []) {
+                if (item?.type === 'message' && Array.isArray(item.content)) {
+                  for (const c of item.content) {
+                    if (typeof c?.text === 'string') stepRaw += c.text
+                  }
+                } else if (item?.type === 'reasoning' && Array.isArray(item.summary)) {
+                  for (const s of item.summary) {
+                    if (typeof s?.text === 'string') stepReasoning += s.text
+                  }
+                } else if (item?.type === 'function_call' && item.name) {
+                  toolAccum.set(toolAccum.size, {
+                    id: String(item.call_id || item.id || `call_${randomId().slice(0, 8)}`),
+                    type: 'function',
+                    function: { name: String(item.name), arguments: String(item.arguments || '{}') },
+                  })
+                }
+              }
+            }
+          } else if (activeChatProto === 'openai-chat') {
+            const sanitizedMessages = lowerBase.includes('api.openai.com')
+              ? messages.map((m) => (
+                  m.role === 'user' && Array.isArray(m.content)
+                    ? { ...m, content: m.content.filter((p: any) => p?.type !== 'video_url') }
+                    : m
+                ))
+              : messages
+            const reqBody: Record<string, any> = { model, messages: sanitizedMessages, tools, stream: true }
+            if (effort && effort !== 'auto') {
+              reqBody.reasoning_effort = ['xhigh', 'max', 'ultra'].includes(effort) ? 'xhigh' : effort
+            }
+            const chatHeaders = authHeaders(connection.base_url, apiKey, { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' })
+            const chatCreds = authCredentials(connection.base_url)
+            let res = await fetch(apiUrl(connection.base_url, '/v1/chat/completions'), {
               method: 'POST',
               headers: chatHeaders,
               body: JSON.stringify(reqBody),
               credentials: chatCreds,
               signal: stepTimeoutCtrl.signal,
             })
-          }
-          if (!res.ok) {
-            if (step >= 1 && (createdJobs.length || traces.length)) {
-              window.clearTimeout(stepTimer)
-              controller.signal.removeEventListener('abort', onOuterAbort)
-              break
+            if (!res.ok && reqBody.reasoning_effort && [400, 422].includes(res.status)) {
+              delete reqBody.reasoning_effort
+              res = await fetch(apiUrl(connection.base_url, '/v1/chat/completions'), {
+                method: 'POST',
+                headers: chatHeaders,
+                body: JSON.stringify(reqBody),
+                credentials: chatCreds,
+                signal: stepTimeoutCtrl.signal,
+              })
             }
-            throw await responseError(res)
+            if (!res.ok) throw await responseError(res)
+
+            const ctype = (res.headers.get('Content-Type') || '').toLowerCase()
+            if (ctype.includes('text/event-stream') && res.body) {
+              const reader = res.body.getReader()
+              let buf = ''
+              let lastFlush = 0
+              while (true) {
+                const { value, done } = await reader.read()
+                if (done) break
+                buf += decoder.decode(value, { stream: true })
+                const lines = buf.split('\n')
+                buf = lines.pop() || ''
+                for (const rawLine of lines) {
+                  const line = rawLine.trim()
+                  if (!line.startsWith('data:')) continue
+                  const dataStr = line.slice(5).trim()
+                  if (!dataStr || dataStr === '[DONE]') continue
+                  try {
+                    const chunk = JSON.parse(dataStr)
+                    const delta = chunk?.choices?.[0]?.delta || {}
+                    const rPiece = delta.reasoning_content || delta.reasoning || delta.thinking || ''
+                    if (typeof rPiece === 'string' && rPiece) {
+                      if (!thinkStart) thinkStart = performance.now()
+                      if (stepReasoning.trimEnd().endsWith('**') && rPiece.trimStart().startsWith('**')) {
+                        stepReasoning = `${stepReasoning.trimEnd()}\n\n${rPiece.trimStart()}`
+                      } else {
+                        stepReasoning += rPiece
+                      }
+                    }
+                    if (typeof delta.content === 'string' && delta.content) stepRaw += delta.content
+                    if (Array.isArray(delta.tool_calls)) {
+                      for (const tc of delta.tool_calls) {
+                        const idx = Number(tc?.index || 0)
+                        const cur = toolAccum.get(idx) || { id: '', type: 'function', function: { name: '', arguments: '' } }
+                        if (tc?.id) cur.id = String(tc.id)
+                        if (tc?.function?.name) cur.function.name += String(tc.function.name)
+                        if (tc?.function?.arguments) cur.function.arguments += String(tc.function.arguments)
+                        toolAccum.set(idx, cur)
+                      }
+                    }
+                  } catch {}
+                }
+                const nowMs = performance.now()
+                if (nowMs - lastFlush >= 16) {
+                  lastFlush = nowMs
+                  flushLiveUi(nowMs)
+                }
+              }
+            } else {
+              const data = await res.json()
+              const msg = data?.choices?.[0]?.message || {}
+              stepReasoning = String(msg.reasoning_content || msg.reasoning || msg.thinking || '')
+              stepRaw = String(msg.content || '')
+              if (Array.isArray(msg.tool_calls)) {
+                msg.tool_calls.forEach((tc: any, i: number) => toolAccum.set(i, tc))
+              }
+            }
           }
         } catch (stepErr: any) {
           window.clearTimeout(stepTimer)
@@ -4764,76 +6134,6 @@ class BrowserRuntime implements StudioRuntime {
             break
           }
           throw stepErr
-        }
-
-        const ctype = (res.headers.get('Content-Type') || '').toLowerCase()
-        let stepRaw = ''
-        let stepReasoning = ''
-        const toolAccum = new Map<number, { id: string; type: string; function: { name: string; arguments: string } }>()
-        let thinkStart = 0
-
-        if (ctype.includes('text/event-stream') && res.body) {
-          const reader = res.body.getReader()
-          let buf = ''
-          let lastFlush = 0
-          while (true) {
-            const { value, done } = await reader.read()
-            if (done) break
-            buf += decoder.decode(value, { stream: true })
-            const lines = buf.split('\n')
-            buf = lines.pop() || ''
-            for (const rawLine of lines) {
-              const line = rawLine.trim()
-              if (!line.startsWith('data:')) continue
-              const dataStr = line.slice(5).trim()
-              if (!dataStr || dataStr === '[DONE]') continue
-              try {
-                const chunk = JSON.parse(dataStr)
-                const delta = chunk?.choices?.[0]?.delta || {}
-                const rPiece = delta.reasoning_content || delta.reasoning || delta.thinking || ''
-                if (typeof rPiece === 'string' && rPiece) {
-                  if (!thinkStart) thinkStart = performance.now()
-                  if (stepReasoning.trimEnd().endsWith('**') && rPiece.trimStart().startsWith('**')) {
-                    stepReasoning = `${stepReasoning.trimEnd()}\n\n${rPiece.trimStart()}`
-                  } else {
-                    stepReasoning += rPiece
-                  }
-                }
-                if (typeof delta.content === 'string' && delta.content) stepRaw += delta.content
-                if (Array.isArray(delta.tool_calls)) {
-                  for (const tc of delta.tool_calls) {
-                    const idx = Number(tc?.index || 0)
-                    const cur = toolAccum.get(idx) || { id: '', type: 'function', function: { name: '', arguments: '' } }
-                    if (tc?.id) cur.id = String(tc.id)
-                    if (tc?.function?.name) cur.function.name += String(tc.function.name)
-                    if (tc?.function?.arguments) cur.function.arguments += String(tc.function.arguments)
-                    toolAccum.set(idx, cur)
-                  }
-                }
-              } catch {}
-            }
-            const nowMs = performance.now()
-            if (nowMs - lastFlush >= 16) {
-              lastFlush = nowMs
-              const joinedContent = (extra.isContinue && step === 0 && accumulatedText)
-                ? `${accumulatedText}${stepRaw}`
-                : [accumulatedText, stepRaw].filter(Boolean).join('\n\n')
-              pushLivePatch({
-                thinking: [accumulatedThinking, stepReasoning].filter(Boolean).join('\n\n'),
-                thinking_seconds: thinkStart ? Math.round((nowMs - thinkStart) / 100) / 10 : 0,
-                thinking_done: Boolean(stepRaw || toolAccum.size),
-                content: joinedContent,
-              }, false)
-            }
-          }
-        } else {
-          const data = await res.json()
-          const msg = data?.choices?.[0]?.message || {}
-          stepReasoning = String(msg.reasoning_content || msg.reasoning || msg.thinking || '')
-          stepRaw = String(msg.content || '')
-          if (Array.isArray(msg.tool_calls)) {
-            msg.tool_calls.forEach((tc: any, i: number) => toolAccum.set(i, tc))
-          }
         }
         window.clearTimeout(stepTimer)
         controller.signal.removeEventListener('abort', onOuterAbort)
@@ -4899,10 +6199,17 @@ class BrowserRuntime implements StudioRuntime {
               args.aspect_ratio = isValidStandardRatio ? normalizedProposedRatio : '1:1'
             }
 
-            args.resolution = ['1K', '2K', '4K'].includes(String(args.resolution || '').toUpperCase()) ? String(args.resolution).toUpperCase() : '1K'
+            args.resolution = ['512', '1K', '2K', '3K', '4K', '8K'].includes(String(args.resolution || '').toUpperCase()) ? String(args.resolution).toUpperCase() : '1K'
             args.count = Math.max(1, Math.min(8, Math.round(Number(args.count) || 1)))
-            if (['gif', 'svg'].includes(fmt)) {
-              args.model = 'gpt-image-2.6'
+            if (fmt === 'gif') {
+              if (!String(args.model || '').toLowerCase().startsWith('gpt-image-2.6')) args.model = 'gpt-image-2.6'
+            } else if (fmt === 'svg') {
+              const candidateM = String(args.model || preferredImg || '')
+              if (!candidateM.toLowerCase().startsWith('gpt-image-2.6') && !isBanana3Family(candidateM)) {
+                args.model = isBanana3Family(preferredImg) ? preferredImg : 'gpt-image-2.6'
+              } else if (!args.model) {
+                args.model = preferredImg
+              }
             } else if (!args.model) {
               args.model = preferredImg
             }

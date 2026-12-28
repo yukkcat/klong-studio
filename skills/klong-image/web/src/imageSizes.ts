@@ -1,4 +1,4 @@
-export type ImageResolution = 'auto' | '1K' | '2K' | '4K'
+export type ImageResolution = 'auto' | '512' | '1K' | '2K' | '3K' | '4K' | '8K'
 export type ImageRatio =
   | 'auto'
   | '1:1'
@@ -13,6 +13,10 @@ export type ImageRatio =
   | '4:5'
   | '3:1'
   | '1:3'
+  | '1:4'
+  | '4:1'
+  | '1:8'
+  | '8:1'
 
 export type ImageSizePreset = {
   value: string
@@ -23,22 +27,28 @@ export type ImageSizePreset = {
   limited?: boolean
 }
 
-export const MAX_IMAGE_EDGE = 3840
-export const MAX_IMAGE_PIXELS = 8_294_400
+export const MAX_IMAGE_EDGE = 8192
+export const MAX_IMAGE_PIXELS = 8192 * 8192
+export const STANDARD_OPENAI_MAX_EDGE = 3840
+export const STANDARD_OPENAI_MAX_PIXELS = 8_294_400
 
-const OFFICIAL_IMAGE_SIZE_MATRIX: Record<Exclude<ImageRatio, 'auto'>, Record<Exclude<ImageResolution, 'auto'>, readonly [number, number]>> = {
-  '1:1': { '1K': [1024, 1024], '2K': [2048, 2048], '4K': [2880, 2880] },
-  '16:9': { '1K': [1280, 720], '2K': [2048, 1152], '4K': [3840, 2160] },
-  '9:16': { '1K': [720, 1280], '2K': [1152, 2048], '4K': [2160, 3840] },
-  '4:3': { '1K': [1024, 768], '2K': [2048, 1536], '4K': [3312, 2480] },
-  '3:4': { '1K': [768, 1024], '2K': [1536, 2048], '4K': [2480, 3312] },
-  '3:2': { '1K': [1152, 768], '2K': [2304, 1536], '4K': [3520, 2352] },
-  '2:3': { '1K': [768, 1152], '2K': [1536, 2304], '4K': [2352, 3520] },
-  '21:9': { '1K': [1344, 576], '2K': [2688, 1152], '4K': [3840, 1648] },
-  '5:4': { '1K': [1152, 928], '2K': [2048, 1632], '4K': [3200, 2560] },
-  '4:5': { '1K': [928, 1152], '2K': [1632, 2048], '4K': [2560, 3200] },
-  '3:1': { '1K': [1536, 512], '2K': [3072, 1024], '4K': [3840, 1280] },
-  '1:3': { '1K': [512, 1536], '2K': [1024, 3072], '4K': [1280, 3840] },
+const BASE_1K_SIZES: Record<Exclude<ImageRatio, 'auto'>, readonly [number, number]> = {
+  '1:1': [1024, 1024],
+  '16:9': [1280, 720],
+  '9:16': [720, 1280],
+  '4:3': [1024, 768],
+  '3:4': [768, 1024],
+  '3:2': [1152, 768],
+  '2:3': [768, 1152],
+  '21:9': [1344, 576],
+  '5:4': [1152, 928],
+  '4:5': [928, 1152],
+  '3:1': [1536, 512],
+  '1:3': [512, 1536],
+  '1:4': [512, 2048],
+  '4:1': [2048, 512],
+  '1:8': [384, 3072],
+  '8:1': [3072, 384],
 }
 
 const GEMINI_BASE_IMAGE_SIZES: Record<Exclude<ImageRatio, 'auto'>, readonly [number, number]> = {
@@ -54,12 +64,19 @@ const GEMINI_BASE_IMAGE_SIZES: Record<Exclude<ImageRatio, 'auto'>, readonly [num
   '4:5': [928, 1152],
   '3:1': [1536, 512],
   '1:3': [512, 1536],
+  '1:4': [512, 2048],
+  '4:1': [2048, 512],
+  '1:8': [384, 3072],
+  '8:1': [3072, 384],
 }
 
 const RESOLUTION_MULTIPLIERS: Record<Exclude<ImageResolution, 'auto'>, number> = {
+  '512': 0.5,
   '1K': 1,
   '2K': 2,
+  '3K': 3,
   '4K': 4,
+  '8K': 8,
 }
 
 export const IMAGE_RATIOS: ImageRatio[] = [
@@ -76,17 +93,27 @@ export const IMAGE_RATIOS: ImageRatio[] = [
   '4:5',
   '3:1',
   '1:3',
+  '1:4',
+  '4:1',
+  '1:8',
+  '8:1',
 ]
+
 export const IMAGE_RESOLUTIONS: ImageResolution[] = ['auto', '1K', '2K', '4K']
 
-export function constrainImageDimensions(width: number, height: number) {
+export function constrainImageDimensions(
+  width: number,
+  height: number,
+  maxEdge = MAX_IMAGE_EDGE,
+  maxPixels = MAX_IMAGE_PIXELS,
+) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     throw new Error('Image dimensions must be positive numbers')
   }
   const scale = Math.min(
     1,
-    MAX_IMAGE_EDGE / Math.max(width, height),
-    Math.sqrt(MAX_IMAGE_PIXELS / (width * height)),
+    maxEdge / Math.max(width, height),
+    Math.sqrt(maxPixels / (width * height)),
   )
   const constrainedWidth = Math.max(1, Math.floor(width * scale))
   const constrainedHeight = Math.max(1, Math.floor(height * scale))
@@ -97,21 +124,34 @@ export function constrainImageDimensions(width: number, height: number) {
   }
 }
 
-export function constrainImageSizeValue(value: string): string {
+export function constrainImageSizeValue(
+  value: string,
+  maxEdge = STANDARD_OPENAI_MAX_EDGE,
+  maxPixels = STANDARD_OPENAI_MAX_PIXELS,
+): string {
   const normalized = String(value || '').trim()
   if (!normalized || normalized === 'auto') return ''
   const match = normalized.match(/^(\d+)\s*[xX×]\s*(\d+)$/)
   if (!match) return normalized
-  const constrained = constrainImageDimensions(Number(match[1]), Number(match[2]))
+  const constrained = constrainImageDimensions(Number(match[1]), Number(match[2]), maxEdge, maxPixels)
   return `${constrained.width}x${constrained.height}`
 }
 
-export function imageSizeFor(ratio: ImageRatio, resolution: ImageResolution): ImageSizePreset {
+export function imageSizeFor(
+  ratio: ImageRatio,
+  resolution: ImageResolution,
+  allowHighRes = false,
+): ImageSizePreset {
   if (ratio === 'auto' || resolution === 'auto') {
     return { value: 'auto', ratio: 'auto', resolution: 'auto' }
   }
-  const [targetWidth, targetHeight] = OFFICIAL_IMAGE_SIZE_MATRIX[ratio][resolution]
-  const constrained = constrainImageDimensions(targetWidth, targetHeight)
+  const base = BASE_1K_SIZES[ratio] || BASE_1K_SIZES['1:1']
+  const mult = RESOLUTION_MULTIPLIERS[resolution] || 1
+  const targetWidth = Math.round(base[0] * mult)
+  const targetHeight = Math.round(base[1] * mult)
+  const maxE = allowHighRes || resolution === '8K' || resolution === '3K' ? MAX_IMAGE_EDGE : STANDARD_OPENAI_MAX_EDGE
+  const maxP = allowHighRes || resolution === '8K' || resolution === '3K' ? MAX_IMAGE_PIXELS : STANDARD_OPENAI_MAX_PIXELS
+  const constrained = constrainImageDimensions(targetWidth, targetHeight, maxE, maxP)
   return {
     value: `${constrained.width}x${constrained.height}`,
     ratio,
@@ -123,7 +163,7 @@ export function imageSizeFor(ratio: ImageRatio, resolution: ImageResolution): Im
 export const IMAGE_SIZE_PRESETS: ImageSizePreset[] = [
   imageSizeFor('auto', 'auto'),
   ...IMAGE_RATIOS.slice(1).flatMap((ratio) => (
-    IMAGE_RESOLUTIONS.slice(1).map((resolution) => imageSizeFor(ratio, resolution))
+    (['512', '1K', '2K', '3K', '4K', '8K'] as ImageResolution[]).map((resolution) => imageSizeFor(ratio, resolution, true))
   )),
 ]
 
@@ -140,7 +180,7 @@ export function imageSizeLabel(value: string): string {
 
 export function geminiImageSizePixels(ratio: ImageRatio, resolution: ImageResolution): string {
   if (ratio === 'auto' || resolution === 'auto') return ''
-  const [width, height] = GEMINI_BASE_IMAGE_SIZES[ratio]
-  const multiplier = RESOLUTION_MULTIPLIERS[resolution]
-  return `${width * multiplier}x${height * multiplier}`
+  const [width, height] = GEMINI_BASE_IMAGE_SIZES[ratio] || GEMINI_BASE_IMAGE_SIZES['1:1']
+  const multiplier = RESOLUTION_MULTIPLIERS[resolution] || 1
+  return `${Math.round(width * multiplier)}x${Math.round(height * multiplier)}`
 }

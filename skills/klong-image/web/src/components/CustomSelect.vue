@@ -539,7 +539,7 @@ async function toggleOpen() {
   requestAnimationFrame(() => {
     updatePosition()
     const activeRailEl = railEl.value?.querySelector<HTMLElement>('.ka-select-rail-item.active')
-    activeRailEl?.scrollIntoView({ block: 'nearest' })
+    activeRailEl?.scrollIntoView({ block: 'nearest', inline: 'center' })
     const selectedEl = listEl.value?.querySelector<HTMLElement>('.ka-select-option.selected')
     selectedEl?.scrollIntoView({ block: 'nearest' })
   })
@@ -574,7 +574,7 @@ function onEnterSearch() {
   }
 }
 
-function onPointerDownOutside(ev: MouseEvent) {
+function onPointerDownOutside(ev: PointerEvent | MouseEvent) {
   if (!isOpen.value || isMobileSheet.value) return
   const target = ev.target as Node | null
   if (!target) return
@@ -588,13 +588,13 @@ function onWindowChange() {
 
 onMounted(() => {
   checkMobileViewport()
-  window.addEventListener('mousedown', onPointerDownOutside)
+  window.addEventListener('pointerdown', onPointerDownOutside)
   window.addEventListener('resize', onWindowChange)
   window.addEventListener('scroll', onWindowChange, true)
 })
 
 onUnmounted(() => {
-  window.removeEventListener('mousedown', onPointerDownOutside)
+  window.removeEventListener('pointerdown', onPointerDownOutside)
   window.removeEventListener('resize', onWindowChange)
   window.removeEventListener('scroll', onWindowChange, true)
 })

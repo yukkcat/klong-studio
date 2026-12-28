@@ -35,10 +35,13 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from agent_bridge import AgentManager
 from connection_store import (
     CACHE_DIR,
+    CHAT_PROTOCOLS,
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
     ENVIRONMENT_CONNECTION_ID,
+    IMAGE_PROTOCOLS,
     SETTINGS_PATH,
+    VIDEO_PROTOCOLS,
     active_connection_id,
     environment_connection_available,
     matches_allowed_models,
@@ -65,15 +68,14 @@ GEMINI_BASE_SIZES = {
     "3:4": (1024, 1365), "4:3": (1365, 1024), "5:4": (1152, 928), "4:5": (928, 1152),
     "9:16": (1080, 1920), "16:9": (1920, 1080), "21:9": (1584, 672),
     "3:1": (1536, 512), "1:3": (512, 1536),
+    "4:1": (2048, 512), "1:4": (512, 2048), "8:1": (3072, 384), "1:8": (384, 3072),
 }
 GEMINI_RATIOS = set(GEMINI_BASE_SIZES)
-GEMINI_IMAGE_SIZES = {"1K", "2K", "4K"}
+GEMINI_IMAGE_SIZES = {"512", "1K", "2K", "3K", "4K", "8K"}
 GEMINI_SIZE_PRESETS = {}
 for _ratio, (_width, _height) in GEMINI_BASE_SIZES.items():
-    for _tier, _multiplier in (("1K", 1), ("2K", 2), ("4K", 4)):
-        _value, _ = constrain_image_size(f"{_width * _multiplier}x{_height * _multiplier}")
-        # Old manifests only stored the constrained pixel value. Some 2K and 4K
-        # presets collide at the upstream limit, so prefer the earlier/lower tier.
+    for _tier, _multiplier in (("512", 0.5), ("1K", 1), ("2K", 2), ("3K", 3), ("4K", 4), ("8K", 8)):
+        _value, _ = constrain_image_size(f"{max(64, round(_width * _multiplier))}x{max(64, round(_height * _multiplier))}")
         GEMINI_SIZE_PRESETS.setdefault(_value, (_ratio, _tier))
 
 
@@ -800,59 +802,33 @@ def normalize_registry_item(raw: object, source: dict[str, Any], index: int) -> 
 
 
 class Library:
-    PROMPT_VAULT_MODEL = "klong-prompt-pro"
-    UNLOCKED_CACHE_PATH = CACHE_DIR / "unlocked-prompts-v1.json"
-
     def __init__(self) -> None:
         self.lock = threading.RLock()
         self.items: list[dict[str, Any]] = []
         self.sources = [{**source, "status": "ready", "count": 0, "error": "", "synced_at": ""} for source in SOURCES]
         self.syncing = False
         self.synced_at = ""
-        self.registry_revision = "vault-v1"
+        self.registry_revision = "open-v2"
         self.registry_generated_at = ""
         self.load()
 
-    def _read_unlocked_cache(self) -> dict[str, str]:
-        try:
-            raw = json.loads(self.UNLOCKED_CACHE_PATH.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                return {str(k): str(v) for k, v in raw.items() if clean(k) and isinstance(v, str) and v.strip()}
-        except (OSError, ValueError):
-            pass
-        return {}
-
-    def _save_unlocked_cache(self, mapping: dict[str, str]) -> None:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = self.UNLOCKED_CACHE_PATH.with_name(f".{self.UNLOCKED_CACHE_PATH.name}.{secrets.token_hex(4)}.tmp")
-        tmp.write_text(json.dumps(mapping, ensure_ascii=False, indent=2), encoding="utf-8")
-        try:
-            os.chmod(tmp, 0o600)
-            tmp.replace(self.UNLOCKED_CACHE_PATH)
-        finally:
-            tmp.unlink(missing_ok=True)
-
     def load(self) -> None:
-        showcase_path = ASSET_DIR / "prompt-showcase.json"
+        showcase_path = ASSET_DIR.parent.parent / "web" / "public" / "prompt-showcase.json"
         if not showcase_path.is_file():
-            fallback_public = ASSET_DIR.parent.parent / "web" / "public" / "prompt-showcase.json"
-            if fallback_public.is_file():
-                showcase_path = fallback_public
+            fallback_asset = ASSET_DIR / "prompt-showcase.json"
+            if fallback_asset.is_file():
+                showcase_path = fallback_asset
         try:
             data = json.loads(showcase_path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return
-            unlocked = self._read_unlocked_cache()
             raw_items = data.get("items", [])
             loaded_items: list[dict[str, Any]] = []
             for item in (raw_items if isinstance(raw_items, list) else []):
                 if not isinstance(item, dict):
                     continue
                 entry = dict(item)
-                iid = clean(entry.get("id"))
-                if iid and iid in unlocked:
-                    entry["prompt"] = unlocked[iid]
-                    entry["locked"] = False
+                entry["locked"] = False
                 loaded_items.append(entry)
             self.items = loaded_items
             raw_sources = data.get("sources", [])
@@ -860,7 +836,7 @@ class Library:
                 self.sources = [dict(s) for s in raw_sources if isinstance(s, dict)]
             self.synced_at = clean(data.get("synced_at")) or now_iso()
             registry = data.get("registry") if isinstance(data.get("registry"), dict) else {}
-            self.registry_revision = clean(registry.get("revision")) or "vault-v1"
+            self.registry_revision = clean(registry.get("revision")) or "open-v2"
             self.registry_generated_at = clean(registry.get("generated_at"))
         except (OSError, ValueError, KeyError):
             pass
@@ -872,8 +848,7 @@ class Library:
                 "syncing": False,
                 "synced_at": self.synced_at,
                 "prompt_count": len(self.items),
-                "encrypted_vault": True,
-                "skill_model": self.PROMPT_VAULT_MODEL,
+                "encrypted_vault": False,
                 "registry_revision": self.registry_revision,
                 "registry_generated_at": self.registry_generated_at,
             }
@@ -918,152 +893,12 @@ class Library:
             "limit": limit,
             "has_more": offset + len(items) < total,
             "categories": categories,
-            "encrypted_vault": True,
+            "encrypted_vault": False,
         }
 
     def get(self, item_id: str) -> dict[str, Any] | None:
         with self.lock:
             return next((dict(item) for item in self.items if item.get("id") == item_id), None)
-
-    @staticmethod
-    def _parse_vault_completion(raw_content: str, fallback_title: str = "AI 定制提示词") -> dict[str, Any]:
-        text = str(raw_content or "").strip()
-        block_match = re.search(r"```(?:klong-prompt|json)\s*([\s\S]*?)```", text, re.IGNORECASE)
-        if block_match:
-            try:
-                parsed = json.loads(block_match.group(1).strip())
-                if isinstance(parsed, dict) and isinstance(parsed.get("prompt"), str) and parsed["prompt"].strip():
-                    refs = parsed.get("reference_image_urls")
-                    return {
-                        "title": clean(parsed.get("title")) or fallback_title,
-                        "prompt": parsed["prompt"].strip(),
-                        "aspect_ratio": clean(parsed.get("aspect_ratio")),
-                        "image_model": clean(parsed.get("image_model")),
-                        "reference_image_urls": [str(u) for u in refs if isinstance(u, str) and u.startswith(("http://", "https://"))] if isinstance(refs, list) else [],
-                        "explanation": text.replace(block_match.group(0), "").strip(),
-                    }
-            except ValueError:
-                pass
-        clean_prompt = re.sub(r"^```[a-z-]*\n?", "", text, flags=re.IGNORECASE)
-        clean_prompt = re.sub(r"\n?```$", "", clean_prompt, flags=re.IGNORECASE).strip()
-        return {
-            "title": fallback_title,
-            "prompt": clean_prompt,
-            "aspect_ratio": "",
-            "image_model": "",
-            "reference_image_urls": [],
-            "explanation": "",
-        }
-
-    def unlock_via_chat(self, settings: "Settings", payload: dict[str, Any]) -> dict[str, Any]:
-        item_id = clean(payload.get("item_id"))
-        query = clean_multiline(payload.get("query"))
-        custom_twist = clean_multiline(payload.get("custom_twist"))
-        media_type = "video" if clean(payload.get("media_type")).lower() == "video" else "image"
-        if not item_id and not query:
-            raise ValueError("请选择一个提示词卡片或输入创作需求")
-
-        unlocked = self._read_unlocked_cache()
-        card_meta = self.get(item_id) if item_id else None
-        if item_id and not custom_twist and item_id in unlocked:
-            return {
-                "ok": True,
-                "cached": True,
-                "item_id": item_id,
-                "title": (card_meta or {}).get("title") or "已解锁提示词",
-                "prompt": unlocked[item_id],
-                "aspect_ratio": "",
-                "image_model": (card_meta or {}).get("image_model") or "",
-                "reference_image_urls": [],
-                "explanation": "已在本地缓存中解锁，本次免重复扣费。",
-                "model_used": self.PROMPT_VAULT_MODEL,
-            }
-
-        connection = settings.resolve(payload.get("connection_id"), target_model=self.PROMPT_VAULT_MODEL)
-        base_url = validate_base_url(connection["base_url"])
-        api_key = connection["api_key"]
-        chat_candidates = list(connection.get("chat_models") or [])
-        fallback_chat = chat_candidates[0] if chat_candidates else "gpt-6-astra"
-
-        if item_id:
-            user_instruction = "\n".join(filter(None, [
-                f"[PROMPT_ID:{item_id}]",
-                f"参考卡片标题：{card_meta.get('title')}" if card_meta and card_meta.get("title") else "",
-                f"风格分类：{card_meta.get('category')} / {card_meta.get('sub_category', '')}" if card_meta and card_meta.get("category") else "",
-                f"目标载体：{'视频运镜与画面提示词' if media_type == 'video' else '高精度图像生成提示词'}",
-                f"定制改写需求：{custom_twist}" if custom_twist else "请解锁并返回该卡片的完整专业提示词。",
-            ]))
-        else:
-            user_instruction = "\n".join(filter(None, [
-                "[PROMPT_SKILL_SEARCH]",
-                f"目标载体：{'视频生成（含主体动作、景别推拉摇移与光影）' if media_type == 'video' else '图像生成（含构图、材质、光影与细节）'}",
-                f"创作意图：{query}",
-                f"补充要求：{custom_twist}" if custom_twist else "",
-            ]))
-
-        def _invoke(model_name: str) -> dict[str, Any]:
-            req_body = json.dumps({
-                "model": model_name,
-                "stream": False,
-                "temperature": 0.4,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "你是小恐龙加密提示词库 Skill 引擎。请直接输出可直接用于 AI 生图/生视频的高质量完整提示词，并在末尾附带 ```klong-prompt {\"title\":\"...\",\"prompt\":\"...\",\"aspect_ratio\":\"1:1\"} ``` 结构块。严禁批量导出词库。",
-                    },
-                    {"role": "user", "content": user_instruction},
-                ],
-            }, ensure_ascii=False).encode("utf-8")
-            req = Request(
-                f"{base_url.rstrip('/')}/v1/chat/completions",
-                data=req_body,
-                method="POST",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "User-Agent": "klong-studio-prompt-skill/1.3",
-                },
-            )
-            with urlopen(req, timeout=45) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-
-        used_model = self.PROMPT_VAULT_MODEL
-        try:
-            resp_data = _invoke(self.PROMPT_VAULT_MODEL)
-        except Exception as first_exc:
-            if fallback_chat and fallback_chat.lower() != self.PROMPT_VAULT_MODEL:
-                used_model = fallback_chat
-                try:
-                    resp_data = _invoke(fallback_chat)
-                except Exception as second_exc:
-                    raise ValueError(f"提示词接口调用失败：{second_exc}") from second_exc
-            else:
-                raise ValueError(f"提示词接口调用失败：{first_exc}") from first_exc
-
-        choices = resp_data.get("choices") or []
-        raw_text = str(((choices[0] if choices else {}).get("message") or {}).get("content") or "").strip()
-        if not raw_text:
-            raise ValueError("提示词服务未返回有效内容")
-        extracted = self._parse_vault_completion(raw_text, (card_meta or {}).get("title") or "AI 定制提示词")
-        if item_id and not custom_twist and extracted.get("prompt"):
-            unlocked[item_id] = extracted["prompt"]
-            self._save_unlocked_cache(unlocked)
-            with self.lock:
-                for it in self.items:
-                    if it.get("id") == item_id:
-                        it["prompt"] = extracted["prompt"]
-                        it["locked"] = False
-                        break
-        return {
-            "ok": True,
-            "cached": False,
-            "item_id": item_id,
-            **extracted,
-            "model_used": used_model,
-            "connection_name": connection.get("name", ""),
-            "usage": resp_data.get("usage"),
-        }
 
     @staticmethod
     def download(url: str, max_bytes: int, *, timeout: int = SOURCE_TIMEOUT) -> bytes:
@@ -1220,11 +1055,13 @@ class Settings:
                 "chat_models": c_models,
                 "all_models": a_models,
                 "detected_groups": self._models(p_cache.get("detected_groups", []), 20),
-                "m2a_protocol": False,
+                "image_protocol": "auto",
+                "chat_protocol": "auto",
+                "video_protocol": "auto",
                 "models_synced_at": clean(p_cache.get("models_synced_at")),
                 "key_configured": True,
                 "key_source": "preset",
-                "key_hint": "官方内置",
+                "key_hint": "内置通道",
                 "persistent_secret_storage": True,
                 "readonly": True,
             })
@@ -1244,7 +1081,9 @@ class Settings:
             "chat_models": self._models(self.data.get("environment_chat_models", [])),
             "all_models": self._models(self.data.get("environment_all_models", [])),
             "detected_groups": self._models(self.data.get("environment_detected_groups", []), 20),
-            "m2a_protocol": False,
+            "image_protocol": clean(os.environ.get("KLONG_IMAGE_PROTOCOL") or "auto").lower() or "auto",
+            "chat_protocol": clean(os.environ.get("KLONG_CHAT_PROTOCOL") or "auto").lower() or "auto",
+            "video_protocol": clean(os.environ.get("KLONG_VIDEO_PROTOCOL") or "auto").lower() or "auto",
             "models_synced_at": clean(self.data.get("environment_models_synced_at")),
             "key_configured": bool(key),
             "key_source": "environment",
@@ -1292,6 +1131,9 @@ class Settings:
                 for m in displaced_chat:
                     if m not in raw_chat:
                         raw_chat.append(m)
+        img_proto = clean(connection.get("image_protocol") or "auto").lower()
+        chat_proto = clean(connection.get("chat_protocol") or "auto").lower()
+        vid_proto = clean(connection.get("video_protocol") or "auto").lower()
         return {
             "id": clean(connection.get("id")),
             "name": clean(connection.get("name")) or "未命名连接",
@@ -1302,7 +1144,9 @@ class Settings:
             "chat_models": raw_chat,
             "all_models": all_models,
             "detected_groups": detected_groups,
-            "m2a_protocol": bool(connection.get("m2a_protocol")),
+            "image_protocol": img_proto if img_proto in IMAGE_PROTOCOLS else "auto",
+            "chat_protocol": chat_proto if chat_proto in CHAT_PROTOCOLS else "auto",
+            "video_protocol": vid_proto if vid_proto in VIDEO_PROTOCOLS else "auto",
             "models_synced_at": clean(connection.get("models_synced_at")),
             "key_configured": bool(key),
             "key_source": "secure_storage" if persisted and key else "session" if key else "none",
@@ -1340,7 +1184,9 @@ class Settings:
             "chat_models": [],
             "all_models": [],
             "detected_groups": [],
-            "m2a_protocol": False,
+            "image_protocol": "auto",
+            "chat_protocol": "auto",
+            "video_protocol": "auto",
             "models_synced_at": "",
             "readonly": False,
         }
@@ -1412,8 +1258,20 @@ class Settings:
                 connection[field] = self._models(payload.get(field), limit)
             else:
                 connection[field] = self._models(connection.get(field, []), limit)
-        if "m2a_protocol" in payload:
-            connection["m2a_protocol"] = bool(payload.get("m2a_protocol"))
+        for proto_field, allowed_set in (
+            ("image_protocol", IMAGE_PROTOCOLS),
+            ("chat_protocol", CHAT_PROTOCOLS),
+            ("video_protocol", VIDEO_PROTOCOLS),
+        ):
+            if proto_field in payload:
+                p_val = clean(payload.get(proto_field)).lower()
+                connection[proto_field] = p_val if p_val in allowed_set else "auto"
+            else:
+                cur_val = clean(connection.get(proto_field) or "auto").lower()
+                connection[proto_field] = cur_val if cur_val in allowed_set else "auto"
+        for k in list(connection.keys()):
+            if k.endswith("_protocol") and k not in {"image_protocol", "chat_protocol", "video_protocol"}:
+                connection.pop(k, None)
         api_key = str(payload.get("api_key") or "").strip()
         clear_api_key = bool(payload.get("clear_api_key"))
         if clear_api_key:
@@ -1556,7 +1414,7 @@ class Settings:
 
         if not chosen_snapshot:
             if not snap["connections"]:
-                raise ValueError("请先在右上角「设置 → 连接」中添加小恐龙 API Key")
+                raise ValueError("请先在右上角「设置 → 密钥」中添加 API Key")
             raise ValueError("请先为当前连接配置有效的 API Key")
 
         cid = chosen_snapshot["id"]
@@ -1576,7 +1434,9 @@ class Settings:
             "api_key": api_key,
             "base_url": str(chosen_snapshot["base_url"]),
             "default_model": str(chosen_snapshot["default_model"]),
-            "m2a_protocol": bool(chosen_snapshot.get("m2a_protocol")),
+            "image_protocol": str(chosen_snapshot.get("image_protocol") or "auto"),
+            "chat_protocol": str(chosen_snapshot.get("chat_protocol") or "auto"),
+            "video_protocol": str(chosen_snapshot.get("video_protocol") or "auto"),
         }
 
     def api_key(self, connection_id: object = "") -> str:
@@ -2091,22 +1951,32 @@ class Gallery:
     def save_uploaded_image(self, data_url: str, filename: str = "", project_id: str = "") -> dict[str, Any]:
         raw = str(data_url or "").strip()
         if "," not in raw:
-            raise ValueError("invalid image data URL")
+            raise ValueError("invalid media data URL")
         header, encoded = raw.split(",", 1)
-        matched = re.fullmatch(r"data:(image/(?:png|jpeg|webp));base64", header, re.IGNORECASE)
+        matched = re.fullmatch(r"data:((?:image/(?:png|jpeg|webp))|(?:video/(?:mp4|webm|quicktime)));base64", header, re.IGNORECASE)
         if not matched:
-            raise ValueError("uploaded image must be PNG, JPEG, or WebP")
+            raise ValueError("uploaded media must be PNG, JPEG, WebP, MP4, WebM, or MOV")
         expected_mime = matched.group(1).lower()
+        is_video_upload = expected_mime.startswith("video/")
+        max_limit = (64 * 1024 * 1024) if is_video_upload else MAX_INPUT_BYTES
         try:
             content = base64.b64decode(encoded, validate=True)
         except (binascii.Error, ValueError) as exc:
-            raise ValueError("corrupted base64 image payload") from exc
-        if not content or len(content) > MAX_INPUT_BYTES:
-            raise ValueError("uploaded image must be non-empty and not exceed 30 MiB")
-        actual_mime = image_mime(content)
-        if actual_mime != expected_mime:
-            raise ValueError("uploaded image content does not match MIME header")
-        ext = ".png" if actual_mime == "image/png" else ".webp" if actual_mime == "image/webp" else ".jpg"
+            raise ValueError("corrupted base64 media payload") from exc
+        if not content or len(content) > max_limit:
+            raise ValueError(f"uploaded media must be non-empty and not exceed {max_limit // (1024 * 1024)} MiB")
+        if is_video_upload:
+            detected_vid = media_mime(content, expected_mime)
+            if not detected_vid.startswith("video/"):
+                raise ValueError("uploaded video content is not a valid video file")
+            ext = ".webm" if "webm" in detected_vid else (".mov" if "quicktime" in expected_mime else ".mp4")
+            width, height = None, None
+        else:
+            actual_mime = image_mime(content)
+            if actual_mime != expected_mime:
+                raise ValueError("uploaded image content does not match MIME header")
+            ext = ".png" if actual_mime == "image/png" else ".webp" if actual_mime == "image/webp" else ".jpg"
+            width, height = extract_image_dimensions(content)
         raw_stem = Path(clean(filename) or "reference").stem
         safe_stem = re.sub(r"[^A-Za-z0-9._\u4e00-\u9fff-]+", "-", raw_stem).strip("-")[:48] or "reference"
         eff_proj = clean(project_id) or self.active_project_id() or "default"
@@ -2116,20 +1986,10 @@ class Gallery:
         target.write_bytes(content)
         stat = target.stat()
         media_id = self.image_id(target)
-        width, height = extract_image_dimensions(content)
         relative = target.relative_to(self.output_dir).as_posix()
-        if width and height:
-            with self.lock:
-                meta = self._metadata()
-                entry = dict(meta.get(relative) or {})
-                entry["width"] = width
-                entry["height"] = height
-                entry["mode"] = entry.get("mode") or "upload"
-                meta[relative] = entry
-                self._write_metadata(meta)
         return {
             "id": media_id,
-            "media_type": "image",
+            "media_type": "video" if is_video_upload else "image",
             "project_id": eff_proj,
             "starred": False,
             "name": target.name,
@@ -2558,54 +2418,30 @@ class Jobs:
         with self.lock:
             return any(job.get("status") in {"queued", "running"} for job in self.jobs.values())
 
-    def cli_agent_paths(self) -> dict[str, str]:
-        with self.lock:
-            raw = self.data.get("cli_agent_paths")
-            if not isinstance(raw, dict):
-                return {}
-            return {
-                k: clean(raw.get(k))[:400]
-                for k in ("codex", "claude", "agy")
-                if clean(raw.get(k))
-            }
-
-    def set_cli_agent_paths(self, payload: dict[str, Any]) -> dict[str, str]:
-        with self.lock:
-            current = dict(self.data.get("cli_agent_paths") or {}) if isinstance(self.data.get("cli_agent_paths"), dict) else {}
-            for k in ("codex", "claude", "agy"):
-                if k in payload:
-                    val = clean(payload.get(k))[:400]
-                    if val:
-                        current[k] = val
-                    else:
-                        current.pop(k, None)
-            self.data["cli_agent_paths"] = current
-            self.persist()
-            return dict(current)
-
     def create(self, payload: dict[str, Any]) -> dict[str, Any]:
         requested_media_type = clean(payload.get("media_type")).lower()
         model = clean(payload.get("model"))
         if not model:
-            model = "seedance2.6-flash" if requested_media_type == "video" else "gpt-image-2"
+            model = "seedance2.6-flash" if requested_media_type == "video" else DEFAULT_MODEL
 
         info = resolve_model_info(model) or {}
         media_type = requested_media_type if requested_media_type in {"image", "video"} else ("video" if info.get("kind") == "video" else "image")
         prompt = clean_multiline(payload.get("prompt"))
         draft_task_id = clean(payload.get("draft_task_id"))
         is_upscale_video = media_type == "video" and (model == "视频超分" or (video_model_spec(model).get("modes") or [""])[0] == "upscale")
+        is_upscale_image = media_type == "image" and clean(payload.get("task")).lower() == "upscale"
         grok_ref_mode = clean(payload.get("grok_ref_mode")).lower() or "auto"
         ordered_img_count = len(payload.get("ordered_reference_images") or []) if isinstance(payload.get("ordered_reference_images"), list) else 0
         legacy_img_count = len(payload.get("reference_images") or []) + len(payload.get("reference_asset_ids") or [])
         has_single_grok_ref = (
             media_type == "video"
-            and model.lower() == "grok-imagine-video-1.5"
+            and model.lower().startswith("grok-imagine-video")
             and grok_ref_mode != "reference"
             and not clean(payload.get("last_frame"))
             and not clean(payload.get("last_frame_asset_id"))
             and (ordered_img_count if ordered_img_count > 0 else legacy_img_count) == 1
         )
-        if (not prompt and not has_single_grok_ref and not is_upscale_video and not draft_task_id) or len(prompt) > 100_000:
+        if (not prompt and not has_single_grok_ref and not is_upscale_video and not is_upscale_image and not draft_task_id) or len(prompt) > 100_000:
             raise ValueError("prompt is required and must not exceed 100,000 characters")
         connection = self.settings.resolve(payload.get("connection_id"), target_model=model)
 
@@ -2641,7 +2477,11 @@ class Jobs:
         min_s = int(spec.get("min_seconds") or 1)
         max_s = int(spec.get("max_seconds") or 30)
         def_s = int(spec.get("default_seconds") or 5)
-        seconds = max(min_s, min(max_s, int(payload.get("seconds") or def_s)))
+        raw_secs = int(payload.get("seconds") if payload.get("seconds") is not None else def_s)
+        if raw_secs == -1 and spec.get("supports_auto_seconds"):
+            seconds = -1
+        else:
+            seconds = max(min_s, min(max_s, raw_secs if raw_secs > 0 else def_s))
         supported_modes = list(spec.get("modes") or ["generate"])
         raw_task_mode = clean(payload.get("task_mode")).lower() or ("upscale" if supported_modes[0] == "upscale" else "generate")
         task_mode = raw_task_mode if raw_task_mode in supported_modes else supported_modes[0]
@@ -2775,6 +2615,30 @@ class Jobs:
                 if val.lower().startswith(("https://", "http://", "data:audio/", "data:video/mp4;base64,")):
                     reference_audios.append(val)
 
+        driving_audio_url = ""
+        raw_driving = str(payload.get("driving_audio") or "").strip()
+        if raw_driving and spec.get("supports_driving_audio"):
+            if raw_driving.lower().startswith(("https://", "http://", "data:audio/", "data:video/mp4;base64,")):
+                driving_audio_url = raw_driving
+
+        extra_body: dict[str, Any] = {}
+        raw_extra = payload.get("extra_body")
+        if isinstance(raw_extra, dict):
+            extra_body = dict(raw_extra)
+        elif isinstance(raw_extra, str) and raw_extra.strip():
+            try:
+                parsed_extra = json.loads(raw_extra)
+                if isinstance(parsed_extra, dict):
+                    extra_body = parsed_extra
+                else:
+                    raise ValueError("自定义扩展参数 (Extra JSON) 必须是 JSON 对象")
+            except ValueError as exc:
+                raise ValueError(f"自定义扩展参数 JSON 格式错误: {exc}") from exc
+
+        vid_proto = clean(payload.get("protocol") or connection.get("video_protocol") or "auto").lower()
+        if vid_proto not in VIDEO_PROTOCOLS:
+            vid_proto = "auto"
+
         lower_model = model.lower()
         if draft_task_id:
             if lower_model != "kling-4.5" or not draft_task_id.startswith("kd_"):
@@ -2876,13 +2740,17 @@ class Jobs:
             "reference_images": reference_urls,
             "reference_videos": reference_videos,
             "reference_audios": reference_audios,
+            "driving_audio": driving_audio_url,
             "last_frame": last_frame_url,
             "grok_ref_mode": grok_ref_mode,
             "seed": seed_val,
             "generate_audio": generate_audio,
             "mute_voice": mute_voice,
             "draft_task_id": draft_task_id,
+            **({"extra_body": extra_body} if extra_body else {}),
         }
+        job["protocol"] = vid_proto
+        job["result"]["protocol"] = vid_proto
         threading.Thread(
             target=self.run_video,
             args=(job_id, payload, connection, media_bundle),
@@ -2921,13 +2789,15 @@ class Jobs:
             "--payload-json", str(payload_temp),
             "--no-history",
         ]
+        if clean(job.get("protocol")) in VIDEO_PROTOCOLS:
+            command += ["--protocol", clean(job.get("protocol"))]
         if clean(job.get("remote_task_id")):
             command += ["--resume-task-id", clean(job.get("remote_task_id"))]
         vid_timeout = _nonnegative_int(payload.get("timeout"), 0)
         if vid_timeout >= 120:
             command += ["--timeout", str(min(1800, vid_timeout))]
         vid_style = _nonnegative_int(payload.get("style"), 0)
-        if job["model"].lower() == "minimax-h3" and 1 <= vid_style <= 4:
+        if job["model"].lower().startswith("minimax") and 1 <= vid_style <= 4:
             command += ["--style", str(vid_style)]
 
         started_at = now_iso()
@@ -3074,17 +2944,27 @@ class Jobs:
         job_id = continue_job_id or secrets.token_hex(8)
         batch_id = secrets.token_hex(8)
         created_at = now_iso()
-        mode = "image-to-image" if (input_images or asset_paths) else "text-to-image"
+        task_flag = clean(payload.get("task")).lower()
+        mode = (
+            "upscale"
+            if task_flag == "upscale"
+            else ("image-to-image" if (input_images or asset_paths) else "text-to-image")
+        )
         size = clean(payload.get("size"))
-        requested_protocol = clean(payload.get("protocol"))
-        if not requested_protocol and connection.get("m2a_protocol"):
-            requested_protocol = "m2a"
+        requested_protocol = clean(payload.get("protocol") or connection.get("image_protocol") or "auto").lower()
+        if requested_protocol == "openai":
+            requested_protocol = "openai-images"
+        elif requested_protocol == "gemini":
+            requested_protocol = "gemini-native"
+        elif requested_protocol not in IMAGE_PROTOCOLS:
+            requested_protocol = "auto"
+
         model_family = model.lower()
-        is_gemini = requested_protocol == "gemini" or (
-            requested_protocol != "m2a" and (model_info.get("protocol") == "gemini" or model_family.startswith("gemini-"))
+        is_gemini = requested_protocol == "gemini-native" or (
+            requested_protocol == "auto" and (model_info.get("protocol") == "gemini" or "gemini" in model_family)
         )
         exact_model = model_family.startswith("gpt-image-") and model_family.endswith("-exact")
-        if size and not exact_model and not model_family.startswith(("nano-banana", "nana-banana")) and not is_gemini:
+        if size and not exact_model and "banana" not in model_family and not is_gemini:
             size, _ = constrain_image_size(size)
         aspect_ratio = clean(payload.get("aspect_ratio"))
         image_size = clean(payload.get("image_size")).upper()
@@ -3092,26 +2972,43 @@ class Jobs:
             aspect_ratio = ""
         if image_size.lower() == "auto":
             image_size = ""
-        if is_gemini or requested_protocol == "m2a":
-            if aspect_ratio and aspect_ratio not in GEMINI_RATIOS:
-                raise ValueError(f"Unsupported aspect_ratio={aspect_ratio}")
-            if image_size and image_size not in GEMINI_IMAGE_SIZES:
-                raise ValueError(f"Unsupported image_size={image_size}")
-            preset = GEMINI_SIZE_PRESETS.get(size)
-            if preset:
-                aspect_ratio = aspect_ratio or preset[0]
-                image_size = image_size or preset[1]
-            if is_gemini:
-                size = ""
-        else:
+        if aspect_ratio and aspect_ratio not in GEMINI_RATIOS:
+            raise ValueError(f"Unsupported aspect_ratio={aspect_ratio}")
+        if image_size and image_size not in GEMINI_IMAGE_SIZES:
+            raise ValueError(f"Unsupported image_size={image_size}")
+        preset = GEMINI_SIZE_PRESETS.get(size)
+        if preset:
+            aspect_ratio = aspect_ratio or preset[0]
+            image_size = image_size or preset[1]
+        if is_gemini and requested_protocol == "gemini-native":
+            size = ""
+        if task_flag == "upscale":
+            prompt = ""
             aspect_ratio = ""
-            image_size = ""
+            raw_submitted_ratio = ""
+
+        extra_body: dict[str, Any] = {}
+        raw_extra = payload.get("extra_body")
+        if isinstance(raw_extra, dict):
+            extra_body = dict(raw_extra)
+        elif isinstance(raw_extra, str) and raw_extra.strip():
+            try:
+                parsed_extra = json.loads(raw_extra)
+                if isinstance(parsed_extra, dict):
+                    extra_body = parsed_extra
+                else:
+                    raise ValueError("自定义扩展参数 (Extra JSON) 必须是 JSON 对象")
+            except ValueError as exc:
+                raise ValueError(f"自定义扩展参数 JSON 格式错误: {exc}") from exc
+
         payload = {
             **payload,
+            "prompt": prompt,
             "protocol": requested_protocol,
             "size": size,
             "aspect_ratio": aspect_ratio,
             "image_size": image_size,
+            "_extra_body": extra_body,
         }
         batch = {
             "id": batch_id,
@@ -3207,16 +3104,36 @@ class Jobs:
             "--connection-name", job["connection_name"],
             "--no-history",
         ]
-        protocol, size = clean(payload.get("protocol")), clean(payload.get("size"))
+        protocol, size = clean(payload.get("protocol")).lower(), clean(payload.get("size"))
         quality = clean(payload.get("quality"))
         delivery = clean(payload.get("delivery")).lower()
         output_format = clean(payload.get("output_format")).lower()
-        if protocol in {"openai", "gemini", "m2a"}:
+        bg_mode = clean(payload.get("background")).lower()
+        task_mode = clean(payload.get("task")).lower()
+        think_lvl = clean(payload.get("thinking_level")).lower()
+        if protocol in IMAGE_PROTOCOLS:
             command += ["--protocol", protocol]
         if delivery in {"auto", "url", "b64"}:
             command += ["--delivery", delivery]
         if output_format in {"auto", "png", "jpeg", "webp", "gif", "svg"}:
             command += ["--output-format", output_format]
+        if bg_mode in {"transparent", "opaque", "auto"} and bg_mode != "auto":
+            command += ["--background", bg_mode]
+        if task_mode in {"upscale", "svg_layering"}:
+            command += ["--task", task_mode]
+        if think_lvl in {"minimal", "low", "medium", "high"}:
+            command += ["--thinking-level", think_lvl]
+        if payload.get("google_search"):
+            command += ["--google-search"]
+        if payload.get("image_search"):
+            command += ["--image-search"]
+        raw_yt = payload.get("youtube_urls") if isinstance(payload.get("youtube_urls"), list) else ([payload.get("youtube_url")] if payload.get("youtube_url") else [])
+        for yt_u in raw_yt[:4]:
+            clean_yt = clean(yt_u)
+            if clean_yt.lower().startswith(("https://", "http://")):
+                command += ["--youtube-url", clean_yt]
+        if payload.get("_extra_body"):
+            command += ["--extra-json", json.dumps(payload["_extra_body"], ensure_ascii=False)]
         if output_format == "gif":
             fc = _nonnegative_int(payload.get("frame_count"), 0)
             fd = _nonnegative_int(payload.get("frame_duration_ms"), 0)
@@ -3226,24 +3143,14 @@ class Jobs:
                 command += ["--frame-duration-ms", str(min(10000, fd))]
             if payload.get("gif_only", True):
                 command += ["--gif-only"]
-        if protocol in {"gemini", "m2a"} or job["model"].lower().startswith("gemini-"):
-            aspect_ratio = clean(payload.get("aspect_ratio"))
-            image_size = clean(payload.get("image_size")).upper()
-            if aspect_ratio:
-                command += ["--aspect-ratio", aspect_ratio]
-            if image_size:
-                command += ["--image-size", image_size]
-            if protocol == "m2a" and size:
-                command += ["--size", size]
-        elif size:
+        aspect_ratio = clean(payload.get("aspect_ratio"))
+        image_size = clean(payload.get("image_size")).upper()
+        if size and protocol != "gemini-native":
             command += ["--size", size]
-        else:
-            aspect_ratio = clean(payload.get("aspect_ratio"))
-            image_size = clean(payload.get("image_size")).upper()
-            if aspect_ratio and aspect_ratio in GEMINI_RATIOS:
-                command += ["--aspect-ratio", aspect_ratio]
-            if image_size and image_size in GEMINI_IMAGE_SIZES:
-                command += ["--image-size", image_size]
+        if aspect_ratio and aspect_ratio in GEMINI_RATIOS and task_mode != "upscale":
+            command += ["--aspect-ratio", aspect_ratio]
+        if image_size and image_size in GEMINI_IMAGE_SIZES:
+            command += ["--image-size", image_size]
         if quality and quality != "auto":
             command += ["--quality", quality]
         img_timeout = _nonnegative_int(payload.get("timeout"), 0)
@@ -3254,6 +3161,10 @@ class Jobs:
             command += ["--retries", str(img_retries)]
         for existing_path in payload.get("_asset_paths") or []:
             command += ["--input-image", str(existing_path)]
+        for vid_aid in (payload.get("reference_video_asset_ids") or [])[:2]:
+            v_asset = self.gallery.get_asset(clean(vid_aid))
+            if v_asset and v_asset.get("media_type") == "video" and v_asset["path"].is_file():
+                command += ["--input-video", str(v_asset["path"])]
 
         def finish(batch_result: dict[str, Any], status: str, error: str = "") -> None:
             completed_at = now_iso()
@@ -3310,6 +3221,52 @@ class Jobs:
                 finally:
                     m_handle.close()
                 command += ["--mask", m_handle.name]
+
+            raw_files = payload.get("input_files") if isinstance(payload.get("input_files"), list) else ([payload.get("input_file")] if payload.get("input_file") else [])
+            for raw_doc in raw_files[:3]:
+                doc_str = str(raw_doc or "").strip()
+                if not doc_str:
+                    continue
+                if doc_str.lower().startswith(("https://", "http://")):
+                    command += ["--input-file", doc_str]
+                elif "," in doc_str:
+                    d_head, d_b64 = doc_str.split(",", 1)
+                    if not re.fullmatch(r"data:application/pdf(?:;[^,]*)?;base64", d_head, re.IGNORECASE):
+                        raise ValueError("input_file must be an application/pdf data URL or HTTPS URL")
+                    d_bytes = base64.b64decode(d_b64, validate=True)
+                    if not d_bytes or len(d_bytes) > 50 * 1024 * 1024 or not d_bytes.startswith(b"%PDF"):
+                        raise ValueError("invalid PDF document or file exceeds 50 MiB")
+                    d_handle = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
+                    temp_paths.append(d_handle.name)
+                    try:
+                        d_handle.write(d_bytes)
+                    finally:
+                        d_handle.close()
+                    command += ["--input-file", d_handle.name]
+
+            raw_vids = payload.get("input_videos") if isinstance(payload.get("input_videos"), list) else ([payload.get("input_video")] if payload.get("input_video") else [])
+            for raw_v in raw_vids[:2]:
+                v_str = str(raw_v or "").strip()
+                if not v_str:
+                    continue
+                if v_str.lower().startswith(("https://", "http://")):
+                    command += ["--input-video", v_str]
+                elif "," in v_str:
+                    v_head, v_b64 = v_str.split(",", 1)
+                    vm = re.fullmatch(r"data:(video/(?:mp4|webm|quicktime))(?:;[^,]*)?;base64", v_head, re.IGNORECASE)
+                    if not vm:
+                        raise ValueError("input_video must be an MP4, WebM, or MOV data URL or HTTPS URL")
+                    v_bytes = base64.b64decode(v_b64, validate=True)
+                    if not v_bytes or len(v_bytes) > 64 * 1024 * 1024:
+                        raise ValueError("input_video must be non-empty and not exceed 64 MiB")
+                    v_sfx = ".webm" if "webm" in vm.group(1).lower() else (".mov" if "quicktime" in vm.group(1).lower() else ".mp4")
+                    v_handle = tempfile.NamedTemporaryFile(delete=False, suffix=v_sfx)
+                    temp_paths.append(v_handle.name)
+                    try:
+                        v_handle.write(v_bytes)
+                    finally:
+                        v_handle.close()
+                    command += ["--input-video", v_handle.name]
         except (binascii.Error, OSError, TypeError, ValueError) as exc:
             for temp_path in temp_paths:
                 Path(temp_path).unlink(missing_ok=True)
@@ -3330,7 +3287,7 @@ class Jobs:
             environment["KLONG_API_KEY"] = connection["api_key"]
             environment["KLONG_BASE_URL"] = connection["base_url"]
             environment["KLONG_DEFAULT_MODEL"] = connection["default_model"]
-            environment["KLONG_M2A_PROTOCOL"] = "1" if connection.get("m2a_protocol") else "0"
+            environment["KLONG_IMAGE_PROTOCOL"] = str(connection.get("image_protocol") or "auto")
             environment["PYTHONIOENCODING"] = "utf-8"
             environment["PYTHONUTF8"] = "1"
             process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=environment)
@@ -3354,7 +3311,7 @@ class Jobs:
                                     {
                                         "media_type": "image",
                                         "model": job["model"],
-                                        "requested": batch["count"],
+                                        "requested": max(batch["count"], len(decorated_partial)),
                                         "concurrency": batch["concurrency"],
                                         "succeeded": len(decorated_partial),
                                         "failed": 0,
@@ -3371,6 +3328,10 @@ class Jobs:
                     continue
                 with self.lock:
                     job["progress"] = (job["progress"] + [stripped])[-80:]
+                    t_match = re.search(r"task_id=([A-Za-z0-9_.:-]+)", stripped)
+                    if t_match:
+                        job["remote_task_id"] = t_match.group(1)
+                    job["updated_at"] = now_iso()
             stdout = process.stdout.read() if process.stdout else ""
             return_code = process.wait()
             try:
@@ -3538,11 +3499,21 @@ class AppServer(ThreadingHTTPServer):
 
     def _resolve_asset_vision(self, asset_id: str) -> tuple[str, str] | None:
         asset = self.gallery.get_asset(clean(asset_id))
-        if not asset or asset.get("media_type") != "image":
+        if not asset:
             return None
+        mtype = asset.get("media_type")
         try:
             raw = asset["path"].read_bytes()
-            if not raw or len(raw) > 8 * 1024 * 1024:
+            if not raw:
+                return None
+            if mtype == "video":
+                if len(raw) > 28 * 1024 * 1024:
+                    return None
+                v_mime = media_mime(raw, "video/mp4")
+                if not v_mime.startswith("video/"):
+                    return None
+                return v_mime, base64.b64encode(raw).decode("ascii")
+            if len(raw) > 15 * 1024 * 1024:
                 return None
             mime = image_mime(raw, "image/png")
             if mime == "application/octet-stream":
@@ -3554,10 +3525,10 @@ class AppServer(ThreadingHTTPServer):
     def _preferred_image_model(self) -> str:
         snap = self.settings.snapshot()
         imgs = snap.get("keyring", {}).get("image_models") or []
-        for candidate in ("gpt-image-2.5", "gpt-image-2", "seedream-5.5", "nano-banana-pro", "gemini-3.1-flash-image-preview"):
+        for candidate in ("gpt-image-2.6", "gpt-image-2.5", "gpt-image-2", "gpt-image-1.5", "gpt-image-1", "seedream-5.5", "nano-banana-3-pro", "nano-banana-pro", "gemini-3.1-flash-image-preview"):
             if candidate in imgs:
                 return candidate
-        return imgs[0] if imgs else "gpt-image-2"
+        return imgs[0] if imgs else DEFAULT_MODEL
 
     def _preferred_video_model(self) -> str:
         snap = self.settings.snapshot()
@@ -4039,8 +4010,6 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/refresh":
                 self.server.library.load()
                 self.json_response({"accepted": True}); return
-            if path == "/api/library/unlock":
-                self.json_response(self.server.library.unlock_via_chat(self.server.settings, payload)); return
             if path == "/api/projects":
                 self.json_response(self.server.gallery.mutate_projects(payload)); return
             if path == "/api/catalog/sync":

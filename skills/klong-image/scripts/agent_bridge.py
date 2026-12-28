@@ -112,9 +112,10 @@ OPENAI_TOOLS: list[dict[str, Any]] = [
                 "properties": {
                     "prompt": {"type": "string", "description": "详细的画面描述提示词"},
                     "model": {"type": "string", "description": "可选图片模型，如 gpt-image-2.6、gpt-image-2、seedream-5.5、grok-imagine-image-2.0、nano-banana-pro、gemini-3.1-flash-image-preview"},
-                    "aspect_ratio": {"type": "string", "description": "可选画面比例，如 1:1、16:9、9:16、4:3、3:4、3:2、2:3、21:9、5:4、4:5、3:1、1:3"},
-                    "resolution": {"type": "string", "enum": ["1K", "2K", "4K"], "description": "可选清晰度档位"},
-                    "output_format": {"type": "string", "enum": ["auto", "png", "jpeg", "webp", "gif", "svg"], "description": "可选图片编码格式；gif 与 svg 仅限 gpt-image-2.6 系列"},
+                    "aspect_ratio": {"type": "string", "description": "可选画面比例，如 1:1、16:9、9:16、4:3、3:4、3:2、2:3、21:9、5:4、4:5、3:1、1:3、1:4、4:1、1:8、8:1"},
+                    "resolution": {"type": "string", "enum": ["512", "1K", "2K", "3K", "4K", "8K"], "description": "可选清晰度档位（nano-banana-3 系列最高支持 8K）"},
+                    "background": {"type": "string", "enum": ["auto", "transparent", "opaque"], "description": "可选背景透明度；transparent 透明底适用于 gpt-image 与 nano-banana-3 系列"},
+                    "output_format": {"type": "string", "enum": ["auto", "png", "jpeg", "webp", "gif", "svg"], "description": "可选图片编码格式；svg 支持 gpt-image-2.6 与 nano-banana-3 系列，gif 支持 gpt-image-2.6 系列"},
                     "frame_count": {"type": "integer", "description": "可选：GIF 帧数（建议 2-64，仅 output_format=gif 生效）"},
                     "frame_duration_ms": {"type": "integer", "description": "可选：GIF 单帧毫秒数（建议 20-2000，仅 output_format=gif 生效）"},
                     "count": {"type": "integer", "description": "生成张数 (1-8)，默认 1"},
@@ -230,6 +231,31 @@ ANTHROPIC_TOOLS: list[dict[str, Any]] = [
     for item in OPENAI_TOOLS
 ]
 
+GEMINI_TOOLS: list[dict[str, Any]] = [
+    {
+        "functionDeclarations": [
+            {
+                "name": item["function"]["name"],
+                "description": item["function"]["description"],
+                "parameters": item["function"]["parameters"],
+            }
+            for item in OPENAI_TOOLS
+        ]
+    }
+]
+
+RESPONSES_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": item["function"]["name"],
+        "description": item["function"]["description"],
+        "parameters": item["function"]["parameters"],
+    }
+    for item in OPENAI_TOOLS
+]
+
+YOUTUBE_URL_RE = re.compile(r"https?://(?:www\.|m\.)?(?:youtube\.com/watch\?[^\s\"'<>]+|youtube\.com/shorts/[^\s\"'<>]+|youtu\.be/[^\s\"'<>]+)", re.IGNORECASE)
+
 GREETING_WORDS = {"你好", "您好", "hi", "hello", "hey", "嗨", "在吗", "测试", "test", "哈喽", "早", "晚上好", "下午好"}
 
 
@@ -246,6 +272,10 @@ SUPPORTED_IMAGE_RATIOS: tuple[tuple[str, float], ...] = (
     ("4:5", 4.0 / 5.0),
     ("3:1", 3.0),
     ("1:3", 1.0 / 3.0),
+    ("4:1", 4.0),
+    ("1:4", 0.25),
+    ("8:1", 8.0),
+    ("1:8", 0.125),
 )
 
 FOLLOWUP_IMAGE_EDIT_RE = re.compile(
@@ -1419,7 +1449,7 @@ def execute_web_search(query: str, max_results: int = 6) -> dict[str, Any]:
         url = f"https://{wiki_host}/w/api.php?action=query&list=search&srsearch={encoded}&srlimit=4&utf8=1&format=json"
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "KlongStudio/1.0 (https://docs.klong.lat; creative-studio)", "Connection": "close"},
+            headers={"User-Agent": "KlongStudio/2.0 (https://github.com/yukkcat/klong-studio; creative-studio)", "Connection": "close"},
         )
         with urllib.request.urlopen(req, timeout=6.0, context=ctx) as resp:
             data = json.loads(resp.read(131072).decode("utf-8", errors="replace"))
@@ -2338,14 +2368,24 @@ class AgentManager:
             else:
                 args["aspect_ratio"] = raw_ratio if raw_ratio in valid_ratio_set else "1:1"
             res = _clean(args.get("resolution")).upper()
-            args["resolution"] = res if res in {"1K", "2K", "4K"} else "1K"
+            args["resolution"] = res if res in {"512", "1K", "2K", "3K", "4K", "8K"} else "1K"
+            bg = _clean(args.get("background")).lower()
+            if bg in {"transparent", "opaque"}:
+                args["background"] = bg
             args["count"] = max(1, min(8, int(args.get("count") or 1)))
             out_fmt = _clean(args.get("output_format")).lower()
             if out_fmt in {"png", "jpeg", "webp", "gif", "svg"}:
                 args["output_format"] = out_fmt
-                if out_fmt in {"gif", "svg"} and not str(args.get("model") or "").lower().startswith("gpt-image-2.6"):
-                    if "gpt-image-2.6" in img_pool or not img_pool:
+                cur_m_low = str(args.get("model") or "").lower()
+                if out_fmt == "gif" and not cur_m_low.startswith("gpt-image-2.6"):
+                    if "gpt-image-2.6" in img_pool:
                         args["model"] = "gpt-image-2.6"
+                elif out_fmt == "svg" and not (cur_m_low.startswith("gpt-image-2.6") or "banana-3" in cur_m_low):
+                    banana3_hit = next((m for m in img_pool if "banana-3" in m.lower()), "")
+                    if "gpt-image-2.6" in img_pool:
+                        args["model"] = "gpt-image-2.6"
+                    elif banana3_hit:
+                        args["model"] = banana3_hit
                 if out_fmt == "gif":
                     if args.get("frame_count"):
                         args["frame_count"] = max(2, min(64, int(args.get("frame_count") or 16)))
@@ -2648,6 +2688,7 @@ class AgentManager:
             if out_fmt == "svg":
                 ref_ids = []
                 ref_urls = []
+            bg_mode = _clean(args.get("background")).lower()
             job_payload: dict[str, Any] = {
                 "media_type": "image",
                 "model": img_model,
@@ -2655,8 +2696,9 @@ class AgentManager:
                 "prompt": prompt,
                 "size": size,
                 "aspect_ratio": ratio,
-                "image_size": res if res in {"1K", "2K", "4K"} else "",
+                "image_size": res if res in {"512", "1K", "2K", "3K", "4K", "8K"} else "",
                 "output_format": out_fmt,
+                **({"background": bg_mode} if bg_mode in {"transparent", "opaque"} else {}),
                 "count": count,
                 "concurrency": max(1, min(8, count)),
                 "reference_asset_ids": ref_ids,
@@ -2813,7 +2855,6 @@ class AgentManager:
     ) -> Any:
         if cancel_ev.is_set():
             raise AgentCancelledError()
-        m2a_headers = {}
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         last_exc: Exception | None = None
         resp = None
@@ -2824,10 +2865,9 @@ class AgentManager:
                 url,
                 data=body,
                 headers={
-                    "User-Agent": "klong-studio-agent/1.0",
+                    "User-Agent": "klong-studio-agent/2.0",
                     "Content-Type": "application/json",
                     "Accept": "text/event-stream, application/json",
-                    **m2a_headers,
                     **headers,
                 },
                 method="POST",
@@ -3219,6 +3259,342 @@ class AgentManager:
         self._update_live_msg(session_id, msg_id, lambda m: m.update({"thinking": think_final, "thinking_done": True}))
         return text_final, think_final, final_blocks, tool_uses
 
+    def _stream_gemini_step(
+        self,
+        session_id: str,
+        msg_id: str,
+        base_url: str,
+        headers: dict[str, str],
+        model: str,
+        gemini_contents: list[dict[str, Any]],
+        cancel_ev: threading.Event,
+        *,
+        include_tools: bool = True,
+        reasoning_effort: str = "",
+        prior_content: str = "",
+        prior_thinking: str = "",
+    ) -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]]]:
+        eff_norm = _clean(reasoning_effort).lower()
+        gen_cfg: dict[str, Any] = {}
+        if eff_norm and eff_norm not in {"auto", "default"}:
+            level_map = {"low": "LOW", "medium": "MEDIUM", "high": "HIGH", "xhigh": "HIGH", "max": "HIGH", "ultra": "HIGH"}
+            if model.lower().startswith(("gemini-3", "gemini-4")):
+                gen_cfg["thinkingConfig"] = {"thinkingLevel": level_map.get(eff_norm, "HIGH"), "includeThoughts": True}
+            else:
+                budget_map = {"low": 1024, "medium": 4096, "high": 8192, "xhigh": 16384, "max": 24576}
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": budget_map.get(eff_norm, 4096), "includeThoughts": True}
+        payload: dict[str, Any] = {
+            "systemInstruction": {"parts": [{"text": STUDIO_AGENT_SYSTEM_PROMPT}]},
+            "contents": gemini_contents,
+        }
+        if gen_cfg:
+            payload["generationConfig"] = gen_cfg
+        if include_tools:
+            payload["tools"] = GEMINI_TOOLS
+
+        clean_model = model[7:] if model.lower().startswith("models/") else model
+        encoded_model = urllib.parse.quote(clean_model, safe="-_.:()")
+        url = f"{base_url}/v1beta/models/{encoded_model}:streamGenerateContent?alt=sse"
+        try:
+            resp = self._open_stream(session_id, url, headers, payload, cancel_ev)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(4096).decode("utf-8", errors="replace")
+            low_detail = detail.lower()
+            if gen_cfg and exc.code in {400, 422} and any(k in low_detail for k in ("thinking", "budget", "level", "unknown", "unsupported")):
+                return self._stream_gemini_step(
+                    session_id, msg_id, base_url, headers, model, gemini_contents, cancel_ev,
+                    include_tools=include_tools, reasoning_effort="", prior_content=prior_content, prior_thinking=prior_thinking,
+                )
+            if include_tools and exc.code in {400, 422} and any(k in low_detail for k in ("tool", "function", "declaration", "unsupported")):
+                return self._stream_gemini_step(
+                    session_id, msg_id, base_url, headers, model, gemini_contents, cancel_ev,
+                    include_tools=False, reasoning_effort=reasoning_effort, prior_content=prior_content, prior_thinking=prior_thinking,
+                )
+            raise ValueError(f"Gemini 对话接口返回 HTTP {exc.code}: {detail[:500]}") from exc
+        except urllib.error.URLError as exc:
+            if cancel_ev.is_set():
+                raise AgentCancelledError() from exc
+            raise ValueError(f"Gemini 对话网络错误: {exc.reason}") from exc
+
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        step_text = ""
+        step_think = ""
+        fn_calls: list[dict[str, Any]] = []
+        raw_model_parts: list[dict[str, Any]] = []
+        think_start: float | None = None
+
+        def _consume_gemini_obj(obj: dict[str, Any]) -> None:
+            nonlocal step_text, step_think, think_start
+            cands = obj.get("candidates")
+            if not isinstance(cands, list) or not cands:
+                return
+            content_obj = cands[0].get("content") if isinstance(cands[0], dict) else None
+            parts = content_obj.get("parts") if isinstance(content_obj, dict) else None
+            if not isinstance(parts, list):
+                return
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("thought") is True and isinstance(part.get("text"), str):
+                    if think_start is None:
+                        think_start = time.time()
+                    step_think += part["text"]
+                    raw_model_parts.append(part)
+                elif isinstance(part.get("functionCall"), dict):
+                    fc = part["functionCall"]
+                    fn_calls.append({
+                        "id": f"call_{secrets.token_hex(6)}",
+                        "name": str(fc.get("name") or ""),
+                        "args": fc.get("args") if isinstance(fc.get("args"), dict) else {},
+                    })
+                    raw_model_parts.append(part)
+                elif isinstance(part.get("text"), str) and part["text"]:
+                    step_text += part["text"]
+                    raw_model_parts.append(part)
+
+        try:
+            if "text/event-stream" not in ctype:
+                raw_bytes = resp.read(8 * 1024 * 1024)
+                parsed = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        if isinstance(item, dict):
+                            _consume_gemini_obj(item)
+                elif isinstance(parsed, dict):
+                    _consume_gemini_obj(parsed)
+            else:
+                while True:
+                    if cancel_ev.is_set():
+                        raise AgentCancelledError()
+                    line_bytes = resp.readline()
+                    if not line_bytes:
+                        break
+                    line = line_bytes.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    try:
+                        chunk = json.loads(data_str)
+                    except ValueError:
+                        continue
+                    if isinstance(chunk, dict):
+                        if chunk.get("error"):
+                            err_o = chunk["error"]
+                            raise ValueError(f"Gemini 流式响应错误: {err_o.get('message') if isinstance(err_o, dict) else err_o}")
+                        _consume_gemini_obj(chunk)
+                        full_think_now = "\n\n".join(p for p in [prior_thinking, step_think] if p)
+                        full_body_now = "\n\n".join(p for p in [prior_content, step_text] if p.strip()) if step_text else prior_content
+                        is_done_think = bool(step_text or fn_calls)
+                        elapsed_s = round(time.time() - think_start, 1) if think_start is not None else 0
+
+                        def _apply_gem(
+                            m: dict[str, Any],
+                            t_val: str = full_think_now,
+                            b_val: str = full_body_now,
+                            t_done: bool = is_done_think,
+                            t_sec: float = elapsed_s,
+                        ) -> None:
+                            m["thinking"] = t_val
+                            if t_sec and not m.get("thinking_done"):
+                                m["thinking_seconds"] = t_sec
+                            if t_done:
+                                m["thinking_done"] = True
+                            m["content"] = b_val
+
+                        self._update_live_msg(session_id, msg_id, _apply_gem)
+        finally:
+            with self.lock:
+                self._active_streams.pop(session_id, None)
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+        final_think = "\n\n".join(p for p in [prior_thinking, step_think] if p).strip()
+        final_body = "\n\n".join(p for p in [prior_content, step_text.strip()] if p).strip()
+        self._update_live_msg(session_id, msg_id, lambda m: m.update({
+            "thinking": final_think,
+            "thinking_done": True,
+            "content": final_body,
+        }))
+        if not raw_model_parts and step_text:
+            raw_model_parts.append({"text": step_text})
+        return step_text.strip(), final_think, raw_model_parts, fn_calls
+
+    def _stream_openai_responses_step(
+        self,
+        session_id: str,
+        msg_id: str,
+        base_url: str,
+        headers: dict[str, str],
+        model: str,
+        resp_input: list[dict[str, Any]],
+        cancel_ev: threading.Event,
+        *,
+        include_tools: bool = True,
+        reasoning_effort: str = "",
+        prior_content: str = "",
+        prior_thinking: str = "",
+    ) -> tuple[str, str, list[dict[str, Any]]]:
+        payload: dict[str, Any] = {
+            "model": model,
+            "instructions": STUDIO_AGENT_SYSTEM_PROMPT,
+            "input": resp_input,
+            "stream": True,
+        }
+        if include_tools:
+            payload["tools"] = RESPONSES_TOOLS
+        eff_norm = _clean(reasoning_effort).lower()
+        if eff_norm and eff_norm not in {"auto", "default"}:
+            mapped_ef = "xhigh" if eff_norm in {"xhigh", "max", "ultra"} else eff_norm
+            payload["reasoning"] = {"effort": mapped_ef, "summary": "auto"}
+
+        try:
+            resp = self._open_stream(session_id, f"{base_url}/v1/responses", headers, payload, cancel_ev)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(4096).decode("utf-8", errors="replace")
+            low_detail = detail.lower()
+            if payload.get("reasoning") and exc.code in {400, 422} and any(k in low_detail for k in ("reasoning", "effort", "summary", "unsupported", "unknown")):
+                return self._stream_openai_responses_step(
+                    session_id, msg_id, base_url, headers, model, resp_input, cancel_ev,
+                    include_tools=include_tools, reasoning_effort="", prior_content=prior_content, prior_thinking=prior_thinking,
+                )
+            if include_tools and exc.code in {400, 422} and any(k in low_detail for k in ("tool", "function", "unsupported")):
+                return self._stream_openai_responses_step(
+                    session_id, msg_id, base_url, headers, model, resp_input, cancel_ev,
+                    include_tools=False, reasoning_effort=reasoning_effort, prior_content=prior_content, prior_thinking=prior_thinking,
+                )
+            raise ValueError(f"Responses 接口返回 HTTP {exc.code}: {detail[:500]}") from exc
+        except urllib.error.URLError as exc:
+            if cancel_ev.is_set():
+                raise AgentCancelledError() from exc
+            raise ValueError(f"Responses 接口网络错误: {exc.reason}") from exc
+
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        step_text = ""
+        step_think = ""
+        fn_calls: list[dict[str, Any]] = []
+        fn_by_item_id: dict[str, dict[str, Any]] = {}
+        think_start: float | None = None
+
+        def _extract_nonstream_responses(data: dict[str, Any]) -> None:
+            nonlocal step_text, step_think
+            for out_item in (data.get("output") or []):
+                if not isinstance(out_item, dict):
+                    continue
+                otype = out_item.get("type")
+                if otype == "reasoning":
+                    for s in (out_item.get("summary") or []):
+                        if isinstance(s, dict) and s.get("text"):
+                            step_think = f"{step_think}\n\n{s['text']}".strip() if step_think else str(s["text"])
+                elif otype == "message":
+                    for c in (out_item.get("content") or []):
+                        if isinstance(c, dict) and c.get("text"):
+                            step_text += str(c["text"])
+                elif otype == "function_call":
+                    fn_calls.append({
+                        "call_id": str(out_item.get("call_id") or out_item.get("id") or f"call_{secrets.token_hex(6)}"),
+                        "name": str(out_item.get("name") or ""),
+                        "arguments": str(out_item.get("arguments") or "{}"),
+                    })
+
+        try:
+            if "text/event-stream" not in ctype:
+                raw_bytes = resp.read(8 * 1024 * 1024)
+                parsed = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+                if isinstance(parsed, dict):
+                    _extract_nonstream_responses(parsed)
+            else:
+                while True:
+                    if cancel_ev.is_set():
+                        raise AgentCancelledError()
+                    line_bytes = resp.readline()
+                    if not line_bytes:
+                        break
+                    line = line_bytes.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    try:
+                        ev = json.loads(data_str)
+                    except ValueError:
+                        continue
+                    if not isinstance(ev, dict):
+                        continue
+                    etype = str(ev.get("type") or "")
+                    if etype == "error" or ev.get("error"):
+                        err_o = ev.get("error") or {}
+                        raise ValueError(f"Responses 流式错误: {err_o.get('message') if isinstance(err_o, dict) else err_o}")
+                    if etype in {"response.reasoning_summary_text.delta", "response.reasoning_text.delta"}:
+                        delta_t = str(ev.get("delta") or "")
+                        if delta_t:
+                            if think_start is None:
+                                think_start = time.time()
+                            step_think += delta_t
+                    elif etype == "response.output_text.delta":
+                        step_text += str(ev.get("delta") or "")
+                    elif etype == "response.output_item.added":
+                        item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
+                        if item.get("type") == "function_call":
+                            iid = str(item.get("id") or item.get("call_id") or secrets.token_hex(6))
+                            fn_by_item_id[iid] = {
+                                "call_id": str(item.get("call_id") or iid),
+                                "name": str(item.get("name") or ""),
+                                "arguments": str(item.get("arguments") or ""),
+                            }
+                    elif etype == "response.function_call_arguments.delta":
+                        iid = str(ev.get("item_id") or "")
+                        if iid in fn_by_item_id:
+                            fn_by_item_id[iid]["arguments"] += str(ev.get("delta") or "")
+                    elif etype == "response.output_item.done":
+                        item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
+                        if item.get("type") == "function_call":
+                            iid = str(item.get("id") or item.get("call_id") or "")
+                            rec = fn_by_item_id.pop(iid, None) or {
+                                "call_id": str(item.get("call_id") or iid or f"call_{secrets.token_hex(6)}"),
+                                "name": str(item.get("name") or ""),
+                                "arguments": str(item.get("arguments") or "{}"),
+                            }
+                            if item.get("arguments"):
+                                rec["arguments"] = str(item["arguments"])
+                            if item.get("name"):
+                                rec["name"] = str(item["name"])
+                            if item.get("call_id"):
+                                rec["call_id"] = str(item["call_id"])
+                            fn_calls.append(rec)
+                    elif etype == "response.completed" and not step_text and not fn_calls:
+                        resp_obj = ev.get("response") if isinstance(ev.get("response"), dict) else {}
+                        _extract_nonstream_responses(resp_obj)
+
+                    full_think_now = "\n\n".join(p for p in [prior_thinking, step_think] if p)
+                    full_body_now = "\n\n".join(p for p in [prior_content, step_text] if p.strip()) if step_text else prior_content
+                    is_done_think = bool(step_text or fn_calls or fn_by_item_id)
+                    elapsed_s = round(time.time() - think_start, 1) if think_start is not None else 0
+                    self._update_live_msg(session_id, msg_id, lambda m, tv=full_think_now, bv=full_body_now, td=is_done_think, ts=elapsed_s: m.update({
+                        "thinking": tv,
+                        **({"thinking_seconds": ts} if ts and not m.get("thinking_done") else {}),
+                        **({"thinking_done": True} if td else {}),
+                        "content": bv,
+                    }))
+        finally:
+            with self.lock:
+                self._active_streams.pop(session_id, None)
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+        for leftover in fn_by_item_id.values():
+            if leftover.get("name"):
+                fn_calls.append(leftover)
+        final_think = "\n\n".join(p for p in [prior_thinking, step_think] if p).strip()
+        self._update_live_msg(session_id, msg_id, lambda m: m.update({"thinking": final_think, "thinking_done": True}))
+        return step_text.strip(), final_think, fn_calls
+
     def _run_api_agent(
         self,
         session_id: str,
@@ -3235,11 +3611,11 @@ class AgentManager:
         base_url = validate_base_url(conn["base_url"]).rstrip("/")
         api_key = conn["api_key"]
         extra_headers: dict[str, str] = {}
-        if conn.get("m2a_protocol"):
-            extra_headers["X-Media2API-Protocol"] = "MEDIA2API"
+        configured_proto = _clean(conn.get("chat_protocol") or "auto").lower() or "auto"
 
         info = resolve_model_info(model, base_url) or {}
-        use_anthropic = info.get("protocol") == "anthropic" or model.lower().startswith("claude-")
+        lower_base = base_url.lower()
+        lower_model = model.lower()
 
         created_jobs: list[dict[str, Any]] = []
         tool_traces: list[dict[str, Any]] = []
@@ -3252,12 +3628,19 @@ class AgentManager:
                 if not msg_aids and is_last_user and attached_assets:
                     msg_aids = list(attached_assets)
                 if msg_aids:
-                    parts_desc: list[str] = []
+                    img_descs: list[str] = []
+                    vid_descs: list[str] = []
                     for idx_a, aid in enumerate(msg_aids[:8], start=1):
                         meta = self._lookup_asset_meta(aid)
-                        ratio_hint = _nearest_supported_ratio(meta.get("width"), meta.get("height")) if meta else ""
-                        parts_desc.append(f"@图{idx_a}={aid}" + (f" (原图比例 {ratio_hint})" if ratio_hint else ""))
-                    text += f"\n\n[本轮用户附带参考图作品 ID: {', '.join(parts_desc)}；如需基于原图改图/改字/保持一致，必须在 generate_image 的 reference_asset_ids 中传入对应 ID]"
+                        if meta and meta.get("media_type") == "video":
+                            vid_descs.append(f"@视频{len(vid_descs) + 1}={aid}")
+                        else:
+                            ratio_hint = _nearest_supported_ratio(meta.get("width"), meta.get("height")) if meta else ""
+                            img_descs.append(f"@图{len(img_descs) + 1}={aid}" + (f" (原图比例 {ratio_hint})" if ratio_hint else ""))
+                    if img_descs:
+                        text += f"\n\n[本轮用户附带参考图作品 ID: {', '.join(img_descs)}；如需基于原图改图/改字/保持一致，必须在 generate_image 的 reference_asset_ids 中传入对应 ID]"
+                    if vid_descs:
+                        text += f"\n\n[本轮用户附带视频作品 ID: {', '.join(vid_descs)}；可直接理解分析视频内容，或在 generate_video 的 reference_video_asset_ids 中引用]"
             elif role == "assistant":
                 gen_descs: list[str] = []
                 for jref in (msg_obj.get("jobs") or []):
@@ -3289,22 +3672,51 @@ class AgentManager:
         accumulated_text = cont_prior_body if is_continue else ""
         accumulated_thinking = cont_prior_think if is_continue else ""
 
-        def _vision_blocks(msg_obj: dict[str, Any]) -> list[tuple[str, str]]:
+        def _vision_blocks(msg_obj: dict[str, Any], is_last_user: bool = False) -> list[tuple[str, str]]:
             if not self.resolve_asset_vision or msg_obj.get("role") != "user":
                 return []
+            aids = [_clean(a) for a in (msg_obj.get("asset_ids") or []) if _clean(a)]
+            if not aids and is_last_user and attached_assets:
+                aids = [_clean(a) for a in attached_assets if _clean(a)]
             out: list[tuple[str, str]] = []
-            for aid in (msg_obj.get("asset_ids") or [])[:4]:
-                resolved = self.resolve_asset_vision(_clean(aid))
+            for aid in aids[:4]:
+                resolved = self.resolve_asset_vision(aid)
                 if resolved:
                     out.append(resolved)
             return out
 
-        if use_anthropic:
+        has_non_image_media = False
+        has_youtube_link = False
+        for idx_h, mh in enumerate(valid_history):
+            if mh.get("role") == "user":
+                if YOUTUBE_URL_RE.search(str(mh.get("content") or "")):
+                    has_youtube_link = True
+                for v_mime, _ in _vision_blocks(mh, idx_h == len(valid_history) - 1 and not is_continue):
+                    if not v_mime.startswith("image/"):
+                        has_non_image_media = True
+
+        if configured_proto in {"anthropic-messages", "gemini-native", "openai-responses", "openai-chat"}:
+            active_proto = configured_proto
+        else:
+            if "googleapis.com" in lower_base:
+                active_proto = "gemini-native"
+            elif "anthropic.com" in lower_base or (
+                (info.get("protocol") == "anthropic" or lower_model.startswith("claude-"))
+                and "openrouter.ai" not in lower_base
+            ):
+                active_proto = "anthropic-messages"
+            elif ("gemini" in lower_model) and (has_non_image_media or has_youtube_link) and "openrouter.ai" not in lower_base:
+                active_proto = "gemini-native"
+            else:
+                active_proto = "openai-chat"
+
+        if active_proto == "anthropic-messages":
             anth_messages: list[dict[str, Any]] = []
             for idx, m in enumerate(valid_history):
                 role = "assistant" if m.get("role") == "assistant" else "user"
-                text = _annotate_msg_text(m, idx == len(valid_history) - 1 and role == "user" and not is_continue)
-                vis = _vision_blocks(m)
+                is_last_u = idx == len(valid_history) - 1 and role == "user" and not is_continue
+                text = _annotate_msg_text(m, is_last_u)
+                vis = [(mt, b64) for mt, b64 in _vision_blocks(m, is_last_u) if mt.startswith("image/")]
                 if vis and role == "user":
                     anth_messages.append({
                         "role": "user",
@@ -3360,12 +3772,136 @@ class AgentManager:
                     and not any(t.get("status") in {"error", "rejected"} for t in tool_traces[-len(tool_uses):])
                 ):
                     break
+        elif active_proto == "gemini-native":
+            gemini_contents: list[dict[str, Any]] = []
+            for idx, m in enumerate(valid_history):
+                role = "model" if m.get("role") == "assistant" else "user"
+                is_last_u = idx == len(valid_history) - 1 and role == "user" and not is_continue
+                text = _annotate_msg_text(m, is_last_u)
+                parts: list[dict[str, Any]] = []
+                if role == "user":
+                    for yt_match in YOUTUBE_URL_RE.findall(str(m.get("content") or ""))[:2]:
+                        parts.append({"fileData": {"fileUri": yt_match, "mimeType": "video/*"}})
+                    for mime, b64 in _vision_blocks(m, is_last_u):
+                        parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+                if text:
+                    parts.append({"text": text})
+                if parts:
+                    gemini_contents.append({"role": role, "parts": parts})
+
+            gem_headers = {
+                "x-goog-api-key": api_key,
+                **({} if "googleapis.com" in lower_base else {"Authorization": f"Bearer {api_key}"}),
+                **extra_headers,
+            }
+            for _step in range(7):
+                try:
+                    step_text, accumulated_thinking, model_parts, fn_calls = self._stream_gemini_step(
+                        session_id, msg_id, base_url, gem_headers, model, gemini_contents, cancel_ev,
+                        include_tools=True, reasoning_effort=reasoning_effort, prior_content=accumulated_text, prior_thinking=accumulated_thinking,
+                    )
+                except ValueError:
+                    if _step >= 1 and (created_jobs or tool_traces):
+                        break
+                    raise
+                if step_text:
+                    accumulated_text = "\n\n".join(p for p in [accumulated_text, step_text] if p).strip()
+                if not fn_calls:
+                    break
+                gemini_contents.append({"role": "model", "parts": model_parts})
+                fn_responses: list[dict[str, Any]] = []
+                for fc in fn_calls:
+                    if cancel_ev.is_set():
+                        raise AgentCancelledError()
+                    t_name = str(fc.get("name") or "")
+                    t_args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
+                    call_id = str(fc.get("id") or secrets.token_hex(6))
+                    t_out = self._run_or_await_tool(
+                        session_id, msg_id, call_id, t_name, t_args,
+                        tool_traces, created_jobs, cancel_ev, approval_state,
+                    )
+                    fn_responses.append({"functionResponse": {"name": t_name, "response": t_out}})
+                gemini_contents.append({"role": "user", "parts": fn_responses})
+                if (
+                    all(str(fc.get("name") or "") in {"generate_image", "generate_video"} for fc in fn_calls)
+                    and created_jobs
+                    and not any(t.get("status") in {"error", "rejected"} for t in tool_traces[-len(fn_calls):])
+                ):
+                    break
+        elif active_proto == "openai-responses":
+            resp_input: list[dict[str, Any]] = []
+            for idx, m in enumerate(valid_history):
+                role = "assistant" if m.get("role") == "assistant" else "user"
+                is_last_u = idx == len(valid_history) - 1 and role == "user" and not is_continue
+                text = _annotate_msg_text(m, is_last_u)
+                vis = [(mt, b64) for mt, b64 in _vision_blocks(m, is_last_u) if mt.startswith("image/")]
+                if vis and role == "user":
+                    resp_input.append({
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": text},
+                            *[{"type": "input_image", "image_url": f"data:{mime};base64,{b64}"} for mime, b64 in vis],
+                        ],
+                    })
+                else:
+                    resp_input.append({"role": role, "content": text})
+
+            headers = {"Authorization": f"Bearer {api_key}", **extra_headers}
+            for _step in range(7):
+                try:
+                    step_text, accumulated_thinking, fn_calls = self._stream_openai_responses_step(
+                        session_id, msg_id, base_url, headers, model, resp_input, cancel_ev,
+                        include_tools=True, reasoning_effort=reasoning_effort, prior_content=accumulated_text, prior_thinking=accumulated_thinking,
+                    )
+                except ValueError:
+                    if _step >= 1 and (created_jobs or tool_traces):
+                        break
+                    raise
+                if step_text:
+                    accumulated_text = "\n\n".join(p for p in [accumulated_text, step_text] if p).strip()
+                    resp_input.append({"role": "assistant", "content": step_text})
+                if not fn_calls:
+                    break
+                for fc in fn_calls:
+                    if cancel_ev.is_set():
+                        raise AgentCancelledError()
+                    call_id = str(fc.get("call_id") or f"call_{secrets.token_hex(6)}")
+                    t_name = str(fc.get("name") or "")
+                    raw_args_str = str(fc.get("arguments") or "{}")
+                    try:
+                        t_args = json.loads(raw_args_str)
+                        if not isinstance(t_args, dict):
+                            t_args = {}
+                    except ValueError:
+                        t_args = {}
+                    resp_input.append({
+                        "type": "function_call",
+                        "call_id": call_id,
+                        "name": t_name,
+                        "arguments": raw_args_str,
+                    })
+                    t_out = self._run_or_await_tool(
+                        session_id, msg_id, call_id, t_name, t_args,
+                        tool_traces, created_jobs, cancel_ev, approval_state,
+                    )
+                    resp_input.append({
+                        "type": "function_call_output",
+                        "call_id": call_id,
+                        "output": json.dumps(t_out, ensure_ascii=False),
+                    })
+                if (
+                    all(str(fc.get("name") or "") in {"generate_image", "generate_video"} for fc in fn_calls)
+                    and created_jobs
+                    and not any(t.get("status") in {"error", "rejected"} for t in tool_traces[-len(fn_calls):])
+                ):
+                    break
         else:
             oai_messages: list[dict[str, Any]] = [{"role": "system", "content": STUDIO_AGENT_SYSTEM_PROMPT}]
             for idx, m in enumerate(valid_history):
                 role = "assistant" if m.get("role") == "assistant" else "user"
-                text = _annotate_msg_text(m, idx == len(valid_history) - 1 and role == "user" and not is_continue)
-                vis = _vision_blocks(m)
+                is_last_u = idx == len(valid_history) - 1 and role == "user" and not is_continue
+                text = _annotate_msg_text(m, is_last_u)
+                vis = [(mt, b64) for mt, b64 in _vision_blocks(m, is_last_u) if mt.startswith("image/")]
                 if vis and role == "user":
                     oai_messages.append({
                         "role": "user",
@@ -3458,13 +3994,36 @@ class AgentManager:
             conn = self.resolve_chat_connection(connection_id, model)
             base_url = validate_base_url(conn["base_url"]).rstrip("/")
             api_key = conn["api_key"]
+            c_proto = _clean(conn.get("chat_protocol") or "auto").lower() or "auto"
             info = resolve_model_info(model, base_url) or {}
-            use_anthropic = info.get("protocol") == "anthropic" or model.lower().startswith("claude-")
+            use_gemini = c_proto == "gemini-native" or (c_proto == "auto" and "googleapis.com" in base_url.lower())
+            use_anthropic = c_proto == "anthropic-messages" or (
+                c_proto == "auto" and not use_gemini and (info.get("protocol") == "anthropic" or model.lower().startswith("claude-")) and "openrouter.ai" not in base_url.lower()
+            )
+            use_responses = c_proto == "openai-responses"
             prompt = (
                 "请将以下对话概括为一个简短的中文标题（4 到 12 个字），只输出标题文字本身，不要引号、句号或任何前缀解释。\n\n"
                 f"用户：{sample_user}\n助手：{sample_assistant}"
             )
-            if use_anthropic:
+            if use_gemini:
+                clean_m = model[7:] if model.lower().startswith("models/") else model
+                enc_m = urllib.parse.quote(clean_m, safe="-_.:()")
+                req = urllib.request.Request(
+                    f"{base_url}/v1beta/models/{enc_m}:generateContent",
+                    data=json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}]}, ensure_ascii=False).encode("utf-8"),
+                    headers={
+                        "User-Agent": "klong-studio-agent/2.0",
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": api_key,
+                        **({} if "googleapis.com" in base_url.lower() else {"Authorization": f"Bearer {api_key}"}),
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=18, context=_ssl_context()) as resp:
+                    data = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
+                    parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []) if isinstance(data, dict) else []
+                    raw_title = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict) and not p.get("thought"))
+            elif use_anthropic:
                 req = urllib.request.Request(
                     f"{base_url}/v1/messages",
                     data=json.dumps({
@@ -3473,7 +4032,7 @@ class AgentManager:
                         "messages": [{"role": "user", "content": prompt}],
                     }, ensure_ascii=False).encode("utf-8"),
                     headers={
-                        "User-Agent": "klong-studio-agent/1.0",
+                        "User-Agent": "klong-studio-agent/2.0",
                         "Content-Type": "application/json",
                         "x-api-key": api_key,
                         "Authorization": f"Bearer {api_key}",
@@ -3481,10 +4040,30 @@ class AgentManager:
                     },
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=18) as resp:
+                with urllib.request.urlopen(req, timeout=18, context=_ssl_context()) as resp:
                     data = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
                     blocks = data.get("content") if isinstance(data, dict) and isinstance(data.get("content"), list) else []
                     raw_title = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+            elif use_responses:
+                req = urllib.request.Request(
+                    f"{base_url}/v1/responses",
+                    data=json.dumps({"model": model, "input": prompt}, ensure_ascii=False).encode("utf-8"),
+                    headers={
+                        "User-Agent": "klong-studio-agent/2.0",
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {api_key}",
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=18, context=_ssl_context()) as resp:
+                    data = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
+                    raw_title = str(data.get("output_text") or "")
+                    if not raw_title and isinstance(data.get("output"), list):
+                        for item in data["output"]:
+                            if isinstance(item, dict) and item.get("type") == "message":
+                                for c in (item.get("content") or []):
+                                    if isinstance(c, dict) and c.get("text"):
+                                        raw_title += str(c["text"])
             else:
                 req = urllib.request.Request(
                     f"{base_url}/v1/chat/completions",
@@ -3494,13 +4073,13 @@ class AgentManager:
                         "messages": [{"role": "user", "content": prompt}],
                     }, ensure_ascii=False).encode("utf-8"),
                     headers={
-                        "User-Agent": "klong-studio-agent/1.0",
+                        "User-Agent": "klong-studio-agent/2.0",
                         "Content-Type": "application/json",
                         "Authorization": f"Bearer {api_key}",
                     },
                     method="POST",
                 )
-                with urllib.request.urlopen(req, timeout=18) as resp:
+                with urllib.request.urlopen(req, timeout=18, context=_ssl_context()) as resp:
                     data = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
                     choice = (data.get("choices") or [{}])[0] if isinstance(data, dict) else {}
                     raw_title = str((choice.get("message") or {}).get("content") or "")

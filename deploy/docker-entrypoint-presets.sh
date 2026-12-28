@@ -29,9 +29,12 @@ function trim(s) {
 }
 function strip_base_url(u,    tmp) {
   tmp = trim(u)
-  if (tmp == "") tmp = "https://api.klong.lat"
+  if (tmp == "") tmp = "https://api.openai.com"
   sub(/\/+$/, "", tmp)
-  if (tolower(substr(tmp, length(tmp) - 2)) == "/v1") {
+  if (length(tmp) > 7 && tolower(substr(tmp, length(tmp) - 6)) == "/v1beta") {
+    tmp = substr(tmp, 1, length(tmp) - 7)
+    sub(/\/+$/, "", tmp)
+  } else if (length(tmp) > 3 && tolower(substr(tmp, length(tmp) - 2)) == "/v1") {
     tmp = substr(tmp, 1, length(tmp) - 3)
     sub(/\/+$/, "", tmp)
   }
@@ -160,7 +163,7 @@ BEGIN {
   print "    location @klong_rate_limited {" >> conf
   print "        default_type application/json;" >> conf
   print "        add_header Cache-Control \"no-store\" always;" >> conf
-  print "        return 429 " sq "{\"error\":{\"message\":\"免费体验通道限制单并发与请求频率，请等待当前任务完成后再试；在右上角填入个人密钥即可解锁高并发与多模型并行生成。\"}}" sq ";" >> conf
+  print "        return 429 " sq "{\"error\":{\"message\":\"内置密钥通道限制单并发与请求频率，请等待当前任务完成后再试；在右上角添加个人密钥即可解锁高并发与多模型并行生成。\"}}" sq ";" >> conf
   print "    }" >> conf
   print "" >> conf
   print "    location = /api/presets {" >> conf
@@ -195,6 +198,9 @@ BEGIN {
     printf "        proxy_set_header Host %s;\n", p_host[j] >> conf
     if (index(tolower(p_host[j]), "googleapis.com") > 0) {
       printf "        proxy_set_header x-goog-api-key \"%s\";\n", s_key >> conf
+    } else if (index(tolower(p_host[j]), "anthropic.com") > 0) {
+      printf "        proxy_set_header x-api-key \"%s\";\n", s_key >> conf
+      print  "        proxy_set_header anthropic-version \"2023-06-01\";" >> conf
     } else {
       printf "        proxy_set_header Authorization \"Bearer %s\";\n", s_key >> conf
       print  "        proxy_set_header x-goog-api-key \"\";" >> conf

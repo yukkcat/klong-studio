@@ -637,8 +637,7 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { videoModelSpec } from '../imageModels'
-import { IMAGE_RATIOS } from '../imageSizes'
+import { modelRatioOptions, modelResolutionOptions, videoModelSpec } from '../imageModels'
 import CustomSelect, { type SelectOption } from './CustomSelect.vue'
 import SegmentedTabs, { type TabOption } from './SegmentedTabs.vue'
 
@@ -685,17 +684,17 @@ const emit = defineEmits<{
   (e: 'download-media', payload: { url: string; name?: string }): void
 }>()
 
-const imageRatioSelectOptions: SelectOption[] = IMAGE_RATIOS.slice(1).map((r) => ({ value: r, label: r }))
+const imageRatioSelectOptions = computed<SelectOption[]>(() => (
+  modelRatioOptions(approvalDraft.model).filter((r) => r !== 'auto').map((r) => ({ value: r, label: r }))
+))
 const approvalCountOptions: TabOption<number>[] = [
   { value: 1, label: '1 张' },
   { value: 2, label: '2 张' },
   { value: 4, label: '4 张' },
 ]
-const approvalImageResOptions: TabOption<string>[] = [
-  { value: '1K', label: '1K' },
-  { value: '2K', label: '2K' },
-  { value: '4K', label: '4K' },
-]
+const approvalImageResOptions = computed<TabOption<string>[]>(() => (
+  modelResolutionOptions(approvalDraft.model).filter((r) => r !== 'auto').map((r) => ({ value: r, label: r }))
+))
 
 const approvalDraft = reactive({
   connection_id: '',
@@ -752,10 +751,18 @@ const approvalVideoResOptions = computed<TabOption<string>[]>(() => (
 const approvalVideoSecOptions = computed<TabOption<number>[]>(() => {
   const spec = approvalVideoSpec.value
   const candidates = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 45, 60].filter((s) => s >= spec.min_seconds && s <= spec.max_seconds)
-  const picked = candidates.length > 4
-    ? [spec.min_seconds, 5, 10, spec.max_seconds].filter((v, i, arr) => v >= spec.min_seconds && v <= spec.max_seconds && arr.indexOf(v) === i).sort((a, b) => a - b)
+  const maxNumericTabs = spec.supports_auto_seconds ? 3 : 4
+  const picked = candidates.length > maxNumericTabs
+    ? [spec.min_seconds, 5, 10, spec.max_seconds]
+        .filter((v, i, arr) => v >= spec.min_seconds && v <= spec.max_seconds && arr.indexOf(v) === i)
+        .sort((a, b) => a - b)
+        .slice(0, maxNumericTabs)
     : candidates
-  return (picked.length ? picked : [spec.default_seconds]).map((s) => ({ value: s, label: `${s}s` }))
+  const tabs: TabOption<number>[] = (picked.length ? picked : [spec.default_seconds]).map((s) => ({ value: s, label: `${s}s` }))
+  if (spec.supports_auto_seconds) {
+    tabs.unshift({ value: -1, label: '自动' })
+  }
+  return tabs
 })
 
 function syncDraftFromCurrent() {
@@ -772,19 +779,23 @@ function syncDraftFromCurrent() {
     const spec = videoModelSpec(approvalDraft.model)
     approvalDraft.aspect_ratio = spec.ratios.includes(String(args.aspect_ratio || '')) ? String(args.aspect_ratio) : (spec.ratios[0] || '16:9')
     approvalDraft.resolution = spec.resolutions.includes(String(args.resolution || '')) ? String(args.resolution) : spec.resolutions[0]
-    approvalDraft.seconds = Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(args.seconds || spec.default_seconds)))
+    approvalDraft.seconds = (Number(args.seconds) === -1 && spec.supports_auto_seconds)
+      ? -1
+      : Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(args.seconds || spec.default_seconds)))
     approvalDraft.prompt = String(args.prompt || '')
   } else {
     const firstOpt = decodeScoped(props.imageModelOptions[0]?.value || '')
-    const fallbackModel = String(args.model || firstOpt.model || 'gpt-image-2.5')
+    const fallbackModel = String(args.model || firstOpt.model || 'gpt-image-1')
     const matchedVal = resolveScoped(String(args.connection_id || ''), fallbackModel, props.imageModelOptions)
     const parsed = decodeScoped(matchedVal)
     approvalDraft.model = parsed.model || fallbackModel
     approvalDraft.connection_id = parsed.connectionId || String(args.connection_id || firstOpt.connectionId || '')
-    approvalDraft.aspect_ratio = String(args.aspect_ratio || '1:1')
-    approvalDraft.resolution = ['1K', '2K', '4K'].includes(String(args.resolution || '').toUpperCase())
-      ? String(args.resolution).toUpperCase()
-      : '1K'
+    const allowedRatios = modelRatioOptions(approvalDraft.model).filter((r) => r !== 'auto')
+    const reqRatio = String(args.aspect_ratio || '1:1')
+    approvalDraft.aspect_ratio = allowedRatios.includes(reqRatio as any) ? reqRatio : (allowedRatios[0] || '1:1')
+    const allowedRes = modelResolutionOptions(approvalDraft.model).filter((r) => r !== 'auto')
+    const reqRes = String(args.resolution || '').toUpperCase()
+    approvalDraft.resolution = allowedRes.includes(reqRes as any) ? reqRes : (allowedRes.includes('1K') ? '1K' : (allowedRes[0] || '1K'))
     approvalDraft.count = [1, 2, 4, 8].includes(Number(args.count)) ? Number(args.count) : 1
     approvalDraft.prompt = String(args.prompt || '')
   }
@@ -810,6 +821,14 @@ function onPickApprovalImageModel(rawVal: string | number) {
   const { connectionId, model } = decodeScoped(rawVal)
   approvalDraft.connection_id = connectionId
   approvalDraft.model = model
+  const allowedRatios = modelRatioOptions(model).filter((r) => r !== 'auto')
+  if (!allowedRatios.includes(approvalDraft.aspect_ratio as any)) {
+    approvalDraft.aspect_ratio = allowedRatios[0] || '1:1'
+  }
+  const allowedRes = modelResolutionOptions(model).filter((r) => r !== 'auto')
+  if (!allowedRes.includes(approvalDraft.resolution as any)) {
+    approvalDraft.resolution = allowedRes.includes('1K') ? '1K' : (allowedRes[0] || '1K')
+  }
 }
 
 function onPickApprovalVideoModel(rawVal: string | number) {
@@ -821,7 +840,9 @@ function onPickApprovalVideoModel(rawVal: string | number) {
   if (!spec.resolutions.includes(approvalDraft.resolution)) {
     approvalDraft.resolution = spec.resolutions.includes('720p') ? '720p' : spec.resolutions[0]
   }
-  approvalDraft.seconds = Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(approvalDraft.seconds) || spec.default_seconds))
+  if (!(approvalDraft.seconds === -1 && spec.supports_auto_seconds)) {
+    approvalDraft.seconds = Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(approvalDraft.seconds) > 0 ? Number(approvalDraft.seconds) : spec.default_seconds))
+  }
 }
 
 interface ApprovalRefPreviewItem {
@@ -968,7 +989,7 @@ const pipelineStatusText = computed(() => {
 })
 
 const canResumeRemoteTask = computed(() => (
-  current.value?.toolName === 'generate_video'
+  isMediaTool.value
   && isJobFailed.value
   && Boolean(String(liveJob.value?.remote_task_id || '').trim())
 ))
@@ -1054,7 +1075,7 @@ const specCells = computed(() => {
     return [
       { label: '视频模型', value: String(model) },
       { label: '画幅规格', value: `${ratio} / ${res}` },
-      { label: '镜头时长', value: `${sec}s` },
+      { label: '镜头时长', value: Number(sec) === -1 ? '自动时长' : `${sec}s` },
     ]
   }
   if (c.toolName === 'generate_image') {

@@ -26,12 +26,12 @@
           <span class="ka-brand-title">小恐龙工作台</span>
         </a>
 
-        <button type="button" class="ka-brand-home ka-mobile-brand-btn" @click="$emit('switch-view', 'agent')">
+        <div class="ka-brand-home ka-mobile-brand-btn">
           <span class="ka-dino-badge">
             <img src="/logo.png" alt="小恐龙" />
           </span>
           <span class="ka-mobile-nav-title">{{ mobileHeaderTitle }}</span>
-        </button>
+        </div>
 
         <button
           type="button"

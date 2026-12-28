@@ -24,6 +24,9 @@ DOTENV_KEYS = {
     "KLONG_STUDIO_HOME",
     "KLONG_PRESET_RPM",
     "KLONG_PRESET_CONCURRENCY",
+    "KLONG_IMAGE_PROTOCOL",
+    "KLONG_CHAT_PROTOCOL",
+    "KLONG_VIDEO_PROTOCOL",
 }
 for _preset_idx in range(1, 21):
     for _preset_suffix in ("NAME", "KEY", "URL", "MODELS", "CONCURRENCY"):
@@ -101,12 +104,15 @@ def load_dotenv(
 
 load_dotenv()
 
-DEFAULT_BASE_URL = "https://api.klong.lat"
-DEFAULT_MODEL = "gpt-image-2"
+DEFAULT_BASE_URL = "https://api.openai.com"
+DEFAULT_MODEL = "gpt-image-1"
 ENVIRONMENT_CONNECTION_ID = "environment"
 CACHE_DIR = Path(os.environ.get("KLONG_STUDIO_HOME", Path.home() / ".klong-image")).expanduser()
 SETTINGS_PATH = CACHE_DIR / "settings.json"
 POSIX_MASTER_KEY_PATH = CACHE_DIR / ".master.key"
+IMAGE_PROTOCOLS = {"auto", "async-tasks", "openai-images", "gemini-native", "openai-chat", "openai-responses"}
+CHAT_PROTOCOLS = {"auto", "openai-chat", "openai-responses", "gemini-native", "anthropic-messages"}
+VIDEO_PROTOCOLS = {"auto", "openai-videos", "gemini-predict"}
 
 
 def resolve_output_directory(
@@ -160,8 +166,11 @@ def validate_base_url(value: object) -> str:
         raise ValueError("API 地址必须使用 HTTPS；本机 localhost 可使用 HTTP")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("API 地址不能包含账号、查询参数或片段")
-    if parsed.path.rstrip("/").lower().endswith("/v1"):
-        url = url[:-3].rstrip("/")
+    clean_path = parsed.path.rstrip("/").lower()
+    for suffix in ("/v1beta", "/v1"):
+        if clean_path.endswith(suffix):
+            url = url[:-len(suffix)].rstrip("/")
+            break
     return url
 
 
@@ -416,7 +425,9 @@ def resolve_cli_connection(
             "api_key": process_key,
             "base_url": validate_base_url(environment.get("KLONG_BASE_URL") or DEFAULT_BASE_URL),
             "default_model": clean(environment.get("KLONG_DEFAULT_MODEL") or DEFAULT_MODEL)[:120],
-            "m2a_protocol": os.environ.get("KLONG_M2A_PROTOCOL", "") == "1",
+            "image_protocol": clean(environment.get("KLONG_IMAGE_PROTOCOL") or "auto"),
+            "chat_protocol": clean(environment.get("KLONG_CHAT_PROTOCOL") or "auto"),
+            "video_protocol": clean(environment.get("KLONG_VIDEO_PROTOCOL") or "auto"),
             "source": "process_snapshot",
         }
 
@@ -438,7 +449,9 @@ def resolve_cli_connection(
                 "api_key": environment_key,
                 "base_url": validate_base_url(environment.get("KLONG_BASE_URL") or DEFAULT_BASE_URL),
                 "default_model": clean(environment.get("KLONG_DEFAULT_MODEL") or DEFAULT_MODEL)[:120],
-                "m2a_protocol": False,
+                "image_protocol": "auto",
+                "chat_protocol": "auto",
+                "video_protocol": "auto",
                 "source": "environment",
             }
 
@@ -465,7 +478,9 @@ def resolve_cli_connection(
                 "api_key": str(environment.get("KLONG_API_KEY", "")).strip(),
                 "base_url": validate_base_url(environment.get("KLONG_BASE_URL") or DEFAULT_BASE_URL),
                 "default_model": clean(environment.get("KLONG_DEFAULT_MODEL") or DEFAULT_MODEL)[:120],
-                "m2a_protocol": False,
+                "image_protocol": "auto",
+                "chat_protocol": "auto",
+                "video_protocol": "auto",
                 "source": "environment",
             }
         raise ValueError("未找到 API Key，请先在小恐龙创作工作台中添加连接")
@@ -483,6 +498,8 @@ def resolve_cli_connection(
         "api_key": api_key,
         "base_url": validate_base_url(active.get("base_url") or DEFAULT_BASE_URL),
         "default_model": clean(active.get("default_model") or DEFAULT_MODEL)[:120],
-        "m2a_protocol": bool(active.get("m2a_protocol")),
+        "image_protocol": clean(active.get("image_protocol") or "auto"),
+        "chat_protocol": clean(active.get("chat_protocol") or "auto"),
+        "video_protocol": clean(active.get("video_protocol") or "auto"),
         "source": "secure_storage",
     }

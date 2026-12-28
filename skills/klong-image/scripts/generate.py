@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate images through Klong OpenAI Images, Gemini Native, or Media2API unified protocol."""
+"""Generate images through Async Image Tasks (/v1/images/tasks), OpenAI Images/Chat/Responses, or Gemini Native protocol."""
 
 from __future__ import annotations
 
@@ -31,35 +31,14 @@ from image_sizes import constrain_image_size
 from pricing_catalog import classify_models_for_connection, fallback_image_protocol, resolve_model_info
 
 
-MODEL_ID_PATTERN = re.compile(r"^[a-z0-9\u4e00-\u9fff][a-z0-9._\-\u4e00-\u9fff]{0,119}$")
+MODEL_ID_PATTERN = re.compile(r"^[a-z0-9\u4e00-\u9fff][a-z0-9._\-/:()@+\u4e00-\u9fff]{0,159}$", re.IGNORECASE)
 GEMINI_RATIOS = {
     "1:1", "2:3", "3:2", "3:4", "4:3", "5:4", "4:5", "9:16", "16:9", "21:9",
     "3:1", "1:3", "8:1", "4:1", "1:4", "1:8",
 }
-QUALITY_OPTIONS = {
-    "gpt-image-2": {"auto", "low", "medium", "high"},
-    "gpt-image-2-1k": {"auto", "low", "medium", "high"},
-    "gpt-image-2-exact": {"auto", "low", "medium", "high"},
-    "gpt-image-2-high": {"auto", "medium", "high"},
-    "gpt-image-2.5": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.5-1k": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.5-exact": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.5-flare": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.5-sunburst": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.5-flare-open": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.5-sunburst-open": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.6": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.6-1k": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.6-exact": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.6-flare": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.6-sunburst": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.6-flare-open": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "gpt-image-2.6-sunburst-open": {"auto", "low", "medium", "high", "xhigh", "max"},
-    "seedream-5.5": {"auto", "high"},
-    "seedream-5.5-b": {"auto", "high"},
-    "seedream-5.0-pro": {"auto", "high"},
-}
-DEFAULT_OPENAI_MODEL = "gpt-image-2"
+VALID_IMAGE_SIZES = ("512", "1K", "2K", "3K", "4K", "8K")
+SYNC_ONLY_VENDOR_HOSTS = ("api.openai.com", "generativelanguage.googleapis.com", "api.anthropic.com", "openrouter.ai", "api.siliconflow.cn", "api.together.xyz", "api.fireworks.ai")
+DEFAULT_OPENAI_MODEL = "gpt-image-1"
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 MAX_INPUT_BYTES = 30 * 1024 * 1024
 MAX_INPUT_IMAGES = 16
@@ -83,12 +62,13 @@ def image_model_protocol(value: object, base_url: str = DEFAULT_BASE_URL) -> str
 
 
 def is_exact_image_model(value: object) -> bool:
-    model = str(value or "").strip().lower()
+    model = str(value or "").strip().lower().rsplit("/", 1)[-1]
     return model.startswith("gpt-image-") and model.endswith("-exact")
 
 
 def is_nano_banana_model(value: object) -> bool:
-    return str(value or "").strip().lower().startswith(("nano-banana", "nana-banana"))
+    model = str(value or "").strip().lower().rsplit("/", 1)[-1]
+    return "banana" in model or (model.startswith("gemini-") and "image" in model)
 
 
 def api_endpoint(base_url: str, path: str) -> str:
@@ -163,7 +143,7 @@ def _format_network_error(exc: BaseException, elapsed: float) -> str:
         if elapsed >= 55.0:
             return (
                 f"连接在 {elapsed:.0f}s 无首字节返回后被中间代理或网关断开 "
-                f"(若开启了 Clash/系统代理，建议将 api.klong.lat 设为 DIRECT 直连，或改用 -1k 快速档)"
+                f"(若开启了系统代理，建议将 API 域名设为 DIRECT 直连，或使用异步任务协议)"
             )
         return "远端连接未返回响应即断开，请稍后重试"
     return f"Network error: {reason}"
@@ -462,29 +442,54 @@ def request_json(url: str, headers: dict[str, str], payload: dict | None, timeou
 
 
 def fetch_raw_models(base_url: str, api_key: str, timeout: int) -> list[str]:
-    result = request_json(
-        api_endpoint(base_url, "/v1/models"),
-        {"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
-        None,
-        timeout,
-    )
+    lower_base = base_url.lower()
+    result: Any = None
+    last_err: Exception | None = None
+    attempts: list[tuple[str, dict[str, str]]] = []
+    if "googleapis.com" in lower_base:
+        attempts.append((api_endpoint(base_url, "/v1beta/models?pageSize=200"), {"x-goog-api-key": api_key, "Accept": "application/json"}))
+        attempts.append((api_endpoint(base_url, "/v1/models"), {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}))
+    elif "anthropic.com" in lower_base:
+        attempts.append((api_endpoint(base_url, "/v1/models"), {"x-api-key": api_key, "anthropic-version": "2023-06-01", "Accept": "application/json"}))
+    else:
+        attempts.append((api_endpoint(base_url, "/v1/models"), {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}))
+        attempts.append((api_endpoint(base_url, "/v1beta/models?pageSize=200"), {"x-goog-api-key": api_key, "Authorization": f"Bearer {api_key}", "Accept": "application/json"}))
+        attempts.append((api_endpoint(base_url, "/v1/models"), {"x-api-key": api_key, "anthropic-version": "2023-06-01", "Accept": "application/json"}))
+
+    for endpoint_url, req_headers in attempts:
+        try:
+            candidate = request_json(endpoint_url, req_headers, None, timeout)
+            if isinstance(candidate, list) or (isinstance(candidate, dict) and (isinstance(candidate.get("data"), list) or isinstance(candidate.get("models"), list))):
+                result = candidate
+                break
+        except Exception as exc:
+            last_err = exc
+            continue
+
+    if result is None:
+        if last_err:
+            raise last_err
+        raise RuntimeError("Model API response did not contain a model array")
+
     if isinstance(result, list):
         raw_models = result
-    elif isinstance(result, dict):
-        if isinstance(result.get("data"), list):
-            raw_models = result["data"]
-        elif isinstance(result.get("models"), list):
-            raw_models = result["models"]
-        else:
-            raise RuntimeError("Model API response did not contain a model array")
+    elif isinstance(result.get("data"), list):
+        raw_models = result["data"]
     else:
-        raise RuntimeError("Model API response did not contain a model array")
+        raw_models = result["models"]
 
     models: list[str] = []
     seen: set[str] = set()
     for item in raw_models:
-        model = item if isinstance(item, str) else item.get("id") if isinstance(item, dict) else ""
+        if isinstance(item, str):
+            model = item
+        elif isinstance(item, dict):
+            model = str(item.get("id") or item.get("name") or "")
+        else:
+            model = ""
         model = str(model or "").strip()
+        if model.lower().startswith("models/"):
+            model = model[7:]
         if model and model not in seen:
             seen.add(model)
             models.append(model)
@@ -553,71 +558,221 @@ def decode_base64_image(value: object, source: str) -> bytes:
     return content
 
 
-def generate_m2a(base_url: str, api_key: str, args: argparse.Namespace) -> tuple[bytes, str, str]:
-    """Call /v1/images/generations with X-Media2API-Protocol: MEDIA2API unified extension contract."""
-    payload: dict[str, Any] = {"model": args.model, "prompt": args.prompt, "n": 1}
-    if args.size:
-        payload["size"] = args.size
-    if args.aspect_ratio:
-        payload["aspect_ratio"] = args.aspect_ratio
-    if args.image_size:
-        payload["image_size"] = args.image_size
-    if args.quality:
-        payload["quality"] = args.quality
-    if args.output_format and args.output_format != "auto":
-        payload["output_format"] = args.output_format
-    if args.delivery == "url":
-        payload["response_format"] = "url"
-    elif args.delivery == "b64":
-        payload["response_format"] = "b64_json"
-    if args.input_image_bytes or args.input_image_urls:
-        refs: list[str] = list(args.input_image_urls)
-        for content, mime_type in zip(args.input_image_bytes, args.input_image_mimes, strict=True):
-            refs.append(f"data:{mime_type};base64,{base64.b64encode(content).decode('ascii')}")
-        payload["reference_images"] = refs
-
-    result = request_json(
-        api_endpoint(base_url, "/v1/images/generations"),
-        {
-            "Authorization": f"Bearer {api_key}",
-            "X-Media2API-Protocol": "MEDIA2API",
-            "Content-Type": "application/json",
-        },
-        payload,
-        args.timeout,
-    )
-    return _extract_openai_image_result(result, args.timeout)
+class AsyncTaskUnsupportedError(RuntimeError):
+    """Raised when an endpoint does not implement POST /v1/images/tasks."""
 
 
-def _extract_openai_image_result(result: object, timeout: int) -> tuple[bytes, str, str]:
+def _merge_extra_json(payload: dict[str, Any], args: argparse.Namespace) -> None:
+    extra = getattr(args, "extra_dict", None)
+    if isinstance(extra, dict):
+        for k, v in extra.items():
+            if k not in {"model"} and v is not None:
+                payload[k] = v
+
+
+def _extract_openai_image_results(result: object, timeout: int) -> list[tuple[bytes, str, str]]:
     if not isinstance(result, dict):
         raise RuntimeError("OpenAI-compatible response was not a JSON object")
     items = result.get("data")
     if not isinstance(items, list) or not items:
         raise RuntimeError("OpenAI-compatible response did not contain data[0]")
-    item = items[0]
-    if not isinstance(item, dict):
-        raise RuntimeError("OpenAI-compatible response data[0] was not an object")
-    if item.get("b64_json"):
-        content = decode_base64_image(item["b64_json"], "OpenAI-compatible response data[0].b64_json")
-        return content, output_image_mime(content, "image/png"), str(item.get("url") or "")
-    if item.get("url"):
-        return download_image_url(item["url"], timeout)
-    raise RuntimeError("OpenAI-compatible response contained neither b64_json nor url")
+    extracted: list[tuple[bytes, str, str]] = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        if item.get("b64_json"):
+            content = decode_base64_image(item["b64_json"], f"OpenAI-compatible response data[{idx}].b64_json")
+            extracted.append((content, output_image_mime(content, "image/png"), str(item.get("url") or "")))
+        elif item.get("url"):
+            extracted.append(download_image_url(item["url"], timeout))
+    if not extracted:
+        raise RuntimeError("OpenAI-compatible response contained neither b64_json nor url")
+    return extracted
 
 
-def generate_openai(base_url: str, api_key: str, args: argparse.Namespace) -> tuple[bytes, str, str]:
-    if args.input_image_bytes:
-        fields = {"model": args.model, "prompt": args.prompt, "n": "1"}
-        if args.size:
-            fields["size"] = args.size
-        else:
-            if args.aspect_ratio:
-                fields["aspect_ratio"] = args.aspect_ratio
+def generate_async_task(base_url: str, api_key: str, args: argparse.Namespace, *, batch_n: int = 1) -> list[tuple[bytes, str, str]]:
+    """Submit POST /v1/images/tasks and poll GET /v1/images/tasks/{id} until completed."""
+    task_val = str(getattr(args, "task", "") or "").strip().lower()
+    is_upscale = task_val == "upscale"
+    has_local_media = bool(args.input_image_bytes or getattr(args, "input_file_bytes", None) or getattr(args, "input_video_bytes", None) or getattr(args, "mask_bytes", None))
+
+    submit_url = api_endpoint(base_url, "/v1/images/tasks")
+    try:
+        if has_local_media:
+            fields: dict[str, str] = {"model": args.model, "n": str(max(1, min(10, batch_n)))}
+            if not is_upscale and args.prompt:
+                fields["prompt"] = args.prompt
+            if task_val:
+                fields["task"] = task_val
+            if not is_upscale:
+                if args.size:
+                    fields["size"] = args.size
+                if args.aspect_ratio:
+                    fields["aspect_ratio"] = args.aspect_ratio
             if args.image_size:
                 fields["image_size"] = args.image_size
+            if args.quality and args.quality != "auto":
+                fields["quality"] = args.quality
+            if getattr(args, "background", "auto") not in {"", "auto"}:
+                fields["background"] = str(args.background).lower()
+            if args.output_format and args.output_format != "auto":
+                fields["output_format"] = args.output_format
+                if args.output_format == "gif":
+                    if getattr(args, "frame_count", None):
+                        fields["frame_count"] = str(args.frame_count)
+                    if getattr(args, "frame_duration_ms", None):
+                        fields["frame_duration_ms"] = str(args.frame_duration_ms)
+                    if getattr(args, "gif_only", False):
+                        fields["gif_only"] = "true"
+            if getattr(args, "thinking_level", "") not in {"", "auto"}:
+                fields["thinking_level"] = str(args.thinking_level).lower()
+            if getattr(args, "google_search", False):
+                fields["google_search"] = "true"
+            if getattr(args, "image_search", False):
+                fields["image_search"] = "true"
+            if getattr(args, "youtube_url", ""):
+                fields["youtube_url"] = str(args.youtube_url)
+            if isinstance(getattr(args, "extra_dict", None), dict):
+                for ek, ev in args.extra_dict.items():
+                    if ek not in fields and ev is not None:
+                        fields[ek] = json.dumps(ev, ensure_ascii=False) if isinstance(ev, (dict, list)) else str(ev).lower() if isinstance(ev, bool) else str(ev)
+
+            images = [
+                (path.name, content, mime_type)
+                for path, content, mime_type in zip(args.input_image_paths, args.input_image_bytes, args.input_image_mimes, strict=True)
+            ]
+            extra_files: list[tuple[str, str, bytes, str]] = []
+            if getattr(args, "mask_bytes", None) and args.output_format not in {"gif", "svg"}:
+                extra_files.append(("mask", "mask.png", args.mask_bytes, getattr(args, "mask_mime", "image/png")))
+            if getattr(args, "input_file_bytes", None):
+                extra_files.append(("file", getattr(args, "input_file_name", "document.pdf"), args.input_file_bytes, "application/pdf"))
+            if getattr(args, "input_video_bytes", None):
+                extra_files.append(("video", getattr(args, "input_video_name", "clip.mp4"), args.input_video_bytes, getattr(args, "input_video_mime", "video/mp4")))
+            body, boundary = multipart_body(fields, images, extra_files)
+            created = request_multipart(submit_url, api_key, body, boundary, min(120, args.timeout))
+        else:
+            payload: dict[str, Any] = {"model": args.model, "n": max(1, min(10, batch_n))}
+            if not is_upscale and args.prompt:
+                payload["prompt"] = args.prompt
+            if task_val:
+                payload["task"] = task_val
+            if not is_upscale:
+                if args.size:
+                    payload["size"] = args.size
+                if args.aspect_ratio:
+                    payload["aspect_ratio"] = args.aspect_ratio
+            if args.image_size:
+                payload["image_size"] = args.image_size
+            if args.quality and args.quality != "auto":
+                payload["quality"] = args.quality
+            if getattr(args, "background", "auto") not in {"", "auto"}:
+                payload["background"] = str(args.background).lower()
+            if args.output_format and args.output_format != "auto":
+                payload["output_format"] = args.output_format
+                if args.output_format == "gif":
+                    if getattr(args, "frame_count", None):
+                        payload["frame_count"] = int(args.frame_count)
+                    if getattr(args, "frame_duration_ms", None):
+                        payload["frame_duration_ms"] = int(args.frame_duration_ms)
+                    if getattr(args, "gif_only", False):
+                        payload["gif_only"] = True
+            if getattr(args, "thinking_level", "") not in {"", "auto"}:
+                payload["thinking_level"] = str(args.thinking_level).lower()
+            if getattr(args, "google_search", False):
+                payload["google_search"] = True
+            if getattr(args, "image_search", False):
+                payload["image_search"] = True
+            if args.input_image_urls:
+                payload["image"] = args.input_image_urls[0] if len(args.input_image_urls) == 1 else list(args.input_image_urls)
+            if getattr(args, "input_file_url", ""):
+                payload["file_url"] = args.input_file_url
+            if getattr(args, "input_video_url", ""):
+                payload["video_url"] = args.input_video_url
+            if getattr(args, "youtube_url", ""):
+                payload["youtube_url"] = args.youtube_url
+            _merge_extra_json(payload, args)
+            created = request_json(
+                submit_url,
+                {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                payload,
+                min(90, args.timeout),
+            )
+    except RuntimeError as exc:
+        msg = str(exc)
+        if any(code in msg for code in ("HTTP 404", "HTTP 405", "HTTP 501")) or "仅开放" in msg or "not found" in msg.lower() or "invalid url" in msg.lower():
+            raise AsyncTaskUnsupportedError(msg) from exc
+        raise
+
+    if not isinstance(created, dict):
+        raise AsyncTaskUnsupportedError("Async task submit did not return a JSON object")
+    if isinstance(created.get("data"), list) and created.get("data") and not (created.get("id") or created.get("task_id")):
+        return _extract_openai_image_results(created, args.timeout)
+
+    task_id = str(created.get("id") or created.get("task_id") or (created.get("data") or {}).get("id") or "").strip()
+    if not task_id:
+        raise AsyncTaskUnsupportedError(f"Async task response missing id: {json.dumps(created, ensure_ascii=False)[:240]}")
+
+    if not getattr(args, "no_progress", False):
+        print(f"[async_task] id={task_id} status=queued", file=sys.stderr, flush=True)
+
+    deadline = time.monotonic() + max(60, args.timeout)
+    poll_url = api_endpoint(base_url, f"/v1/images/tasks/{task_id}")
+    poll_interval = 3.5 if "midjourney" in args.model.lower() else 2.2
+    while time.monotonic() < deadline:
+        time.sleep(poll_interval)
+        state = request_json(
+            poll_url,
+            {"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+            None,
+            min(45, args.timeout),
+        )
+        if not isinstance(state, dict):
+            continue
+        st = str(state.get("status") or state.get("state") or "").strip().lower()
+        prog = str(state.get("progress") or "").strip()
+        if not getattr(args, "no_progress", False) and prog:
+            print(f"[polling] id={task_id} status={st} progress={prog}", file=sys.stderr, flush=True)
+        if st in {"completed", "succeeded", "success"}:
+            out = _extract_openai_image_results(state, args.timeout)
+            grid_url = str(state.get("grid_image_url") or "").strip()
+            if grid_url.lower().startswith(("https://", "http://")):
+                try:
+                    out.append(download_image_url(grid_url, args.timeout))
+                except Exception:
+                    pass
+            return out
+        if st in {"failed", "error", "cancelled", "canceled"}:
+            err_obj = state.get("error")
+            err_msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj or "Async image task failed")
+            raise RuntimeError(str(err_msg))
+    raise TimeoutError(f"Async image task {task_id} timed out after {args.timeout}s")
+
+
+def generate_openai(base_url: str, api_key: str, args: argparse.Namespace) -> list[tuple[bytes, str, str]]:
+    task_val = str(getattr(args, "task", "") or "").strip().lower()
+    is_upscale = task_val == "upscale"
+    has_local_media = bool(args.input_image_bytes or getattr(args, "input_file_bytes", None) or getattr(args, "input_video_bytes", None) or getattr(args, "mask_bytes", None))
+
+    if has_local_media:
+        fields: dict[str, str] = {"model": args.model, "n": "1"}
+        if not is_upscale and args.prompt:
+            fields["prompt"] = args.prompt
+        if task_val:
+            fields["task"] = task_val
+        if not is_upscale:
+            if args.size:
+                fields["size"] = args.size
+            else:
+                if args.aspect_ratio:
+                    fields["aspect_ratio"] = args.aspect_ratio
+                if args.image_size:
+                    fields["image_size"] = args.image_size
+        elif args.image_size:
+            fields["image_size"] = args.image_size
         if args.quality and args.quality != "auto":
             fields["quality"] = args.quality
+        if getattr(args, "background", "auto") not in {"", "auto"}:
+            fields["background"] = str(args.background).lower()
         if args.output_format and args.output_format != "auto":
             fields["output_format"] = args.output_format
             if args.output_format == "gif":
@@ -627,10 +782,23 @@ def generate_openai(base_url: str, api_key: str, args: argparse.Namespace) -> tu
                     fields["frame_duration_ms"] = str(args.frame_duration_ms)
                 if getattr(args, "gif_only", False):
                     fields["gif_only"] = "true"
+        if getattr(args, "thinking_level", "") not in {"", "auto"}:
+            fields["thinking_level"] = str(args.thinking_level).lower()
+        if getattr(args, "google_search", False):
+            fields["google_search"] = "true"
+        if getattr(args, "image_search", False):
+            fields["image_search"] = "true"
+        if getattr(args, "youtube_url", ""):
+            fields["youtube_url"] = str(args.youtube_url)
         if args.delivery == "url":
             fields["response_format"] = "url"
         elif args.delivery == "b64":
             fields["response_format"] = "b64_json"
+        if isinstance(getattr(args, "extra_dict", None), dict):
+            for ek, ev in args.extra_dict.items():
+                if ek not in fields and ev is not None:
+                    fields[ek] = json.dumps(ev, ensure_ascii=False) if isinstance(ev, (dict, list)) else str(ev).lower() if isinstance(ev, bool) else str(ev)
+
         images = [
             (path.name, content, mime_type)
             for path, content, mime_type in zip(
@@ -640,19 +808,31 @@ def generate_openai(base_url: str, api_key: str, args: argparse.Namespace) -> tu
         extra_files: list[tuple[str, str, bytes, str]] = []
         if getattr(args, "mask_bytes", None) and args.output_format not in {"gif", "svg"}:
             extra_files.append(("mask", "mask.png", args.mask_bytes, getattr(args, "mask_mime", "image/png")))
+        if getattr(args, "input_file_bytes", None):
+            extra_files.append(("file", getattr(args, "input_file_name", "document.pdf"), args.input_file_bytes, "application/pdf"))
+        if getattr(args, "input_video_bytes", None):
+            extra_files.append(("video", getattr(args, "input_video_name", "clip.mp4"), args.input_video_bytes, getattr(args, "input_video_mime", "video/mp4")))
         body, boundary = multipart_body(fields, images, extra_files)
         result = request_multipart(api_endpoint(base_url, "/v1/images/edits"), api_key, body, boundary, args.timeout)
     else:
-        payload: dict[str, Any] = {"model": args.model, "prompt": args.prompt, "n": 1}
-        if args.size:
-            payload["size"] = args.size
-        else:
+        has_remote_edit = bool(args.input_image_urls or is_upscale or getattr(args, "input_file_url", "") or getattr(args, "input_video_url", ""))
+        endpoint = "/v1/images/edits" if has_remote_edit else "/v1/images/generations"
+        payload = {"model": args.model, "n": 1}
+        if not is_upscale and args.prompt:
+            payload["prompt"] = args.prompt
+        if task_val:
+            payload["task"] = task_val
+        if not is_upscale:
+            if args.size:
+                payload["size"] = args.size
             if args.aspect_ratio:
                 payload["aspect_ratio"] = args.aspect_ratio
-            if args.image_size:
-                payload["image_size"] = args.image_size
+        if args.image_size:
+            payload["image_size"] = args.image_size
         if args.quality and args.quality != "auto":
             payload["quality"] = args.quality
+        if getattr(args, "background", "auto") not in {"", "auto"}:
+            payload["background"] = str(args.background).lower()
         if args.output_format and args.output_format != "auto":
             payload["output_format"] = args.output_format
             if args.output_format == "gif":
@@ -662,23 +842,126 @@ def generate_openai(base_url: str, api_key: str, args: argparse.Namespace) -> tu
                     payload["frame_duration_ms"] = int(args.frame_duration_ms)
                 if getattr(args, "gif_only", False):
                     payload["gif_only"] = True
+        if getattr(args, "thinking_level", "") not in {"", "auto"}:
+            payload["thinking_level"] = str(args.thinking_level).lower()
+        if getattr(args, "google_search", False):
+            payload["google_search"] = True
+        if getattr(args, "image_search", False):
+            payload["image_search"] = True
+        if getattr(args, "youtube_url", ""):
+            payload["youtube_url"] = args.youtube_url
+        if getattr(args, "input_file_url", ""):
+            payload["file_url"] = args.input_file_url
+        if getattr(args, "input_video_url", ""):
+            payload["video_url"] = args.input_video_url
         if args.delivery == "url":
             payload["response_format"] = "url"
         elif args.delivery == "b64":
             payload["response_format"] = "b64_json"
         if args.input_image_urls:
             payload["image"] = args.input_image_urls[0] if len(args.input_image_urls) == 1 else args.input_image_urls
+        _merge_extra_json(payload, args)
         result = request_json(
-            api_endpoint(base_url, "/v1/images/generations"),
+            api_endpoint(base_url, endpoint),
             {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             payload,
             args.timeout,
         )
-    return _extract_openai_image_result(result, args.timeout)
+    return _extract_openai_image_results(result, args.timeout)
+
+
+def generate_openai_chat(base_url: str, api_key: str, args: argparse.Namespace) -> list[tuple[bytes, str, str]]:
+    content_blocks: list[dict[str, Any]] = []
+    if args.prompt:
+        content_blocks.append({"type": "text", "text": args.prompt})
+    for u in args.input_image_urls:
+        content_blocks.append({"type": "image_url", "image_url": {"url": u}})
+    for raw_b, mime in zip(args.input_image_bytes, args.input_image_mimes, strict=True):
+        content_blocks.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(raw_b).decode('ascii')}"}})
+    payload: dict[str, Any] = {
+        "model": args.model,
+        "messages": [{"role": "user", "content": content_blocks if len(content_blocks) > 1 or args.input_image_bytes or args.input_image_urls else (args.prompt or "")}],
+        "stream": False,
+    }
+    if args.size:
+        payload["size"] = args.size
+    if args.aspect_ratio:
+        payload["aspect_ratio"] = args.aspect_ratio
+    if args.image_size:
+        payload["image_size"] = args.image_size
+    if args.output_format and args.output_format != "auto":
+        payload["output_format"] = args.output_format
+    _merge_extra_json(payload, args)
+    res = request_json(
+        api_endpoint(base_url, "/v1/chat/completions"),
+        {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        payload,
+        args.timeout,
+    )
+    if not isinstance(res, dict):
+        raise RuntimeError("Chat completions image response was not a JSON object")
+    msg_content = str(((res.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+    out: list[tuple[bytes, str, str]] = []
+    for m in re.finditer(r"!\[[^\]]*\]\(\s*<?(data:image/[^;]+;base64,[A-Za-z0-9+/=\s]+|https?://[^)\s>]+)>?\s*\)", msg_content, re.IGNORECASE):
+        target = m.group(1).strip()
+        if target.lower().startswith("data:"):
+            b = decode_base64_image(target, "Chat markdown inline data URL")
+            out.append((b, output_image_mime(b, "image/png"), ""))
+        else:
+            out.append(download_image_url(target, args.timeout))
+    if not out:
+        for m in BARE_HTTPS_URL_RE.finditer(msg_content):
+            out.append(download_image_url(m.group(1).rstrip(".,;]"), args.timeout))
+    if not out:
+        raise RuntimeError("Chat completions response did not contain any image URL or data URL")
+    return out
+
+
+def generate_openai_responses(base_url: str, api_key: str, args: argparse.Namespace) -> list[tuple[bytes, str, str]]:
+    blocks: list[dict[str, Any]] = []
+    if args.prompt:
+        blocks.append({"type": "input_text", "text": args.prompt})
+    for u in args.input_image_urls:
+        blocks.append({"type": "input_image", "image_url": u})
+    for raw_b, mime in zip(args.input_image_bytes, args.input_image_mimes, strict=True):
+        blocks.append({"type": "input_image", "image_url": f"data:{mime};base64,{base64.b64encode(raw_b).decode('ascii')}"})
+    tool_cfg: dict[str, Any] = {"type": "image_generation"}
+    if args.size:
+        tool_cfg["size"] = args.size
+    if args.output_format and args.output_format != "auto":
+        tool_cfg["output_format"] = args.output_format
+    if args.quality and args.quality != "auto":
+        tool_cfg["quality"] = args.quality
+    payload: dict[str, Any] = {
+        "model": args.model,
+        "input": [{"role": "user", "content": blocks}] if (args.input_image_urls or args.input_image_bytes) else (args.prompt or ""),
+        "tools": [tool_cfg],
+    }
+    _merge_extra_json(payload, args)
+    res = request_json(
+        api_endpoint(base_url, "/v1/responses"),
+        {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        payload,
+        args.timeout,
+    )
+    if not isinstance(res, dict):
+        raise RuntimeError("Responses API image response was not a JSON object")
+    out: list[tuple[bytes, str, str]] = []
+    for item in (res.get("output") or []):
+        if isinstance(item, dict) and item.get("type") == "image_generation_call" and item.get("result"):
+            val = str(item["result"]).strip()
+            if val.lower().startswith(("https://", "http://")):
+                out.append(download_image_url(val, args.timeout))
+            else:
+                b = decode_base64_image(val, "Responses image_generation_call.result")
+                out.append((b, output_image_mime(b, "image/png"), ""))
+    if not out:
+        raise RuntimeError("Responses API output did not contain any image_generation_call result")
+    return out
 
 
 def extract_gemini_media_candidates(result: dict[str, Any]) -> list[dict[str, str]]:
-    """3-tier deduplicated Gemini image parser aligned with docs.klong.lat/docs/image/gemini."""
+    """3-tier deduplicated Gemini image parser supporting multi-image / multi-layer responses."""
     candidates = result.get("candidates")
     parts: list[dict[str, Any]] = []
     if isinstance(candidates, list):
@@ -691,7 +974,6 @@ def extract_gemini_media_candidates(result: dict[str, Any]) -> list[dict[str, st
     structured: list[dict[str, str]] = []
     seen_urls: set[str] = set()
 
-    # Tier 1: Structured file_data / fileData & inline_data / inlineData
     for part in parts:
         file_data = part.get("fileData") or part.get("file_data")
         if isinstance(file_data, dict):
@@ -714,7 +996,6 @@ def extract_gemini_media_candidates(result: dict[str, Any]) -> list[dict[str, st
     if structured:
         return structured
 
-    # Tier 2 & 3: Fallback to Markdown image links or bare URLs in text parts (with URL deduplication)
     text_urls: list[dict[str, str]] = []
     for part in parts:
         text = part.get("text")
@@ -734,44 +1015,96 @@ def extract_gemini_media_candidates(result: dict[str, Any]) -> list[dict[str, st
     return text_urls
 
 
-def generate_gemini(base_url: str, api_key: str, args: argparse.Namespace) -> tuple[bytes, str, str]:
-    request_parts: list[dict[str, Any]] = [{"text": args.prompt}]
-    for remote_ref in args.input_image_urls:
+def generate_gemini(base_url: str, api_key: str, args: argparse.Namespace) -> list[tuple[bytes, str, str]]:
+    task_val = str(getattr(args, "task", "") or "").strip().lower()
+    is_upscale = task_val == "upscale"
+    has_mask = bool(getattr(args, "mask_bytes", None))
+
+    request_parts: list[dict[str, Any]] = []
+    if getattr(args, "youtube_url", ""):
+        request_parts.append({"fileData": {"mimeType": "video/mp4", "fileUri": str(args.youtube_url)}})
+    if getattr(args, "input_video_url", ""):
+        request_parts.append({"fileData": {"mimeType": "video/mp4", "fileUri": str(args.input_video_url)}})
+    if getattr(args, "input_video_bytes", None):
         request_parts.append({
-            "file_data": {
-                "file_uri": remote_ref,
+            "inlineData": {
+                "mimeType": getattr(args, "input_video_mime", "video/mp4"),
+                "data": base64.b64encode(args.input_video_bytes).decode("ascii"),
             }
         })
-    for content, mime_type in zip(args.input_image_bytes, args.input_image_mimes, strict=True):
+    if getattr(args, "input_file_url", ""):
+        request_parts.append({"fileData": {"mimeType": "application/pdf", "fileUri": str(args.input_file_url)}})
+    if getattr(args, "input_file_bytes", None):
         request_parts.append({
+            "inlineData": {
+                "mimeType": "application/pdf",
+                "data": base64.b64encode(args.input_file_bytes).decode("ascii"),
+            }
+        })
+
+    for remote_ref in args.input_image_urls:
+        request_parts.append({"fileData": {"fileUri": remote_ref}})
+    for idx_img, (content, mime_type) in enumerate(zip(args.input_image_bytes, args.input_image_mimes, strict=True)):
+        part_obj: dict[str, Any] = {
             "inlineData": {
                 "mimeType": mime_type,
                 "data": base64.b64encode(content).decode("ascii"),
             }
+        }
+        if has_mask and idx_img == 0:
+            part_obj["imageMetadata"] = {"referenceType": "BASE_IMAGE"}
+        request_parts.append(part_obj)
+
+    if has_mask:
+        request_parts.append({
+            "inlineData": {
+                "mimeType": getattr(args, "mask_mime", "image/png"),
+                "data": base64.b64encode(args.mask_bytes).decode("ascii"),
+            },
+            "imageMetadata": {"referenceType": "MASK"},
         })
+
+    if not is_upscale and args.prompt:
+        request_parts.append({"text": args.prompt})
 
     generation_config: dict[str, Any] = {}
     if args.delivery == "url":
         generation_config["responseModalities"] = ["TEXT"]
-    elif args.delivery == "b64":
+    elif args.delivery == "b64" or args.output_format == "svg" or task_val == "svg_layering":
         generation_config["responseModalities"] = ["IMAGE"]
-    # When args.delivery == "auto", omit responseModalities so Klong's group default/forced policy applies cleanly.
 
     image_config: dict[str, str] = {}
-    if args.aspect_ratio:
+    if not is_upscale and args.aspect_ratio:
         image_config["aspectRatio"] = args.aspect_ratio
     if args.image_size:
         image_config["imageSize"] = args.image_size
+    if getattr(args, "background", "auto") not in {"", "auto"}:
+        image_config["background"] = str(args.background).upper()
+    if is_upscale:
+        image_config["task"] = "UPSCALE"
+    elif task_val == "svg_layering" or args.output_format == "svg":
+        image_config["task"] = "SVG_LAYERING"
     if image_config:
         generation_config["imageConfig"] = image_config
+
+    if not is_upscale and getattr(args, "thinking_level", "") not in {"", "auto"}:
+        generation_config["thinkingConfig"] = {"thinkingLevel": str(args.thinking_level).upper()}
+    if args.output_format == "png":
+        generation_config.setdefault("responseFormat", {"image": {"mimeType": "IMAGE_PNG"}})
 
     payload: dict[str, Any] = {
         "contents": [{"role": "user", "parts": request_parts}],
     }
     if generation_config:
         payload["generationConfig"] = generation_config
+    if not is_upscale and (getattr(args, "google_search", False) or getattr(args, "image_search", False)):
+        if getattr(args, "image_search", False):
+            payload["tools"] = [{"googleSearch": {"searchTypes": {"webSearch": {}, "imageSearch": {}}}}]
+        else:
+            payload["tools"] = [{"googleSearch": {}}]
     if args.output_format and args.output_format != "auto":
         payload["output_format"] = "jpeg" if args.output_format == "jpg" else args.output_format
+    _merge_extra_json(payload, args)
 
     is_google_official = "googleapis.com" in base_url.lower()
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
@@ -789,29 +1122,45 @@ def generate_gemini(base_url: str, api_key: str, args: argparse.Namespace) -> tu
 
     extracted = extract_gemini_media_candidates(result)
     if not extracted:
-        raise RuntimeError("Gemini response did not contain a file_data URL, text URL, or inline_data image")
+        raise RuntimeError("Gemini response did not contain a fileData URL, text URL, or inlineData image")
 
-    first = extracted[0]
-    if first["kind"] == "url":
-        return download_image_url(first["url"], args.timeout)
-    content = decode_base64_image(first["data"], "Gemini inline image data")
-    return content, first["mime_type"] or "image/png", ""
+    outputs: list[tuple[bytes, str, str]] = []
+    for item in extracted:
+        if item["kind"] == "url":
+            outputs.append(download_image_url(item["url"], args.timeout))
+        else:
+            content = decode_base64_image(item["data"], "Gemini inline image data")
+            outputs.append((content, item["mime_type"] or "image/png", ""))
+    return outputs
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", help=f"Model ID. Defaults to {DEFAULT_OPENAI_MODEL}.")
-    parser.add_argument("--protocol", choices=("auto", "openai", "gemini", "m2a"), default="auto")
+    parser.add_argument(
+        "--protocol",
+        choices=("auto", "async-tasks", "openai", "openai-images", "gemini", "gemini-native", "openai-chat", "openai-responses"),
+        default="auto",
+    )
     parser.add_argument("--delivery", choices=("auto", "url", "b64"), default="auto", help="Preferred delivery mode.")
     parser.add_argument("--output-format", choices=("auto", "png", "jpeg", "webp", "gif", "svg"), default="auto", help="Preferred image encoding.")
+    parser.add_argument("--background", choices=("auto", "transparent", "opaque"), default="auto", help="Alpha background mode.")
+    parser.add_argument("--task", choices=("", "upscale", "svg_layering"), default="", help="Special image task (e.g. upscale, svg_layering).")
+    parser.add_argument("--thinking-level", choices=("", "auto", "minimal", "low", "medium", "high"), default="", help="Optional thinking level.")
+    parser.add_argument("--google-search", action="store_true", help="Enable Google Web Search grounding.")
+    parser.add_argument("--image-search", action="store_true", help="Enable Google Web + Image Search grounding.")
+    parser.add_argument("--input-file", default="", help="Optional PDF file path or HTTPS URL.")
+    parser.add_argument("--input-video", default="", help="Optional MP4 video file path or HTTPS URL.")
+    parser.add_argument("--youtube-url", default="", help="Optional public YouTube video URL.")
+    parser.add_argument("--extra-json", default="", help="Optional extra JSON object merged into request payload.")
     parser.add_argument("--frame-count", type=int, help="Optional GIF frame count (2-64) for GPT Image 2.6 GIF output.")
     parser.add_argument("--frame-duration-ms", type=int, help="Optional GIF frame duration in ms (20-2000) for GPT Image 2.6 GIF output.")
     parser.add_argument("--gif-only", action="store_true", help="Return only the GIF file without static frame images.")
-    parser.add_argument("--mask", help="Optional mask PNG file path for GPT Image edits.")
-    parser.add_argument("--prompt", help="Image prompt. Required unless --check or --list-models is used.")
+    parser.add_argument("--mask", help="Optional mask PNG file path for localized inpainting.")
+    parser.add_argument("--prompt", default="", help="Image prompt. Required unless --check, --list-models, or --task upscale is used.")
     parser.add_argument(
         "--output",
-        help="Output image path. The suffix is adjusted to the actual PNG, JPEG, WebP, or GIF response format.",
+        help="Output image path. The suffix is adjusted to the actual response format.",
     )
     parser.add_argument("--name", help="Task name shown in local studio history. Defaults to the output filename.")
     parser.add_argument("--job-id", help="Stable task ID used by local studio history.")
@@ -832,15 +1181,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--size",
-        help="OpenAI-compatible size, for example 1024x1024; Nano Banana also accepts ratios or 1K/2K/4K.",
+        help="OpenAI-compatible size (e.g. 1024x1024), ratio, or resolution tier (512/1K/2K/3K/4K/8K).",
     )
     parser.add_argument(
         "--quality",
-        choices=("auto", "low", "medium", "high", "xhigh", "max", "standard", "hd"),
-        help="Quality preference for GPT Image or Seedream routes.",
+        help="Quality preference (e.g. auto, low, medium, high, xhigh, max, standard, hd).",
     )
-    parser.add_argument("--aspect-ratio", choices=sorted(GEMINI_RATIOS), help="Aspect ratio (Gemini or M2A).")
-    parser.add_argument("--image-size", choices=("1K", "2K", "4K"), help="Resolution tier (Gemini or M2A).")
+    parser.add_argument("--aspect-ratio", help="Aspect ratio (e.g. 1:1, 16:9, 9:16, 1:4, 8:1).")
+    parser.add_argument("--image-size", help="Resolution tier (512, 1K, 2K, 3K, 4K, 8K).")
     parser.add_argument("--base-url", help="Override the API base URL from the active connection.")
     parser.add_argument("--timeout", type=int, help="Request timeout in seconds. Defaults to 600.")
     parser.add_argument("--count", type=int, default=1, help="Number of images to generate (1-100).")
@@ -866,8 +1214,22 @@ def parse_args() -> argparse.Namespace:
         parser.error("--retries must be between 0 and 5")
     if not 0 <= args.retry_delay <= 60:
         parser.error("--retry-delay must be between 0 and 60")
-    if not args.list_models and not args.check and not args.prompt:
-        parser.error("--prompt is required unless --check or --list-models is used")
+    is_upscale = str(args.task or "").strip().lower() == "upscale"
+    if is_upscale:
+        args.prompt = ""
+    elif not args.list_models and not args.check and not str(args.prompt or "").strip():
+        parser.error("--prompt is required unless --check, --list-models, or --task upscale is used")
+    if args.background == "transparent" and args.output_format == "jpeg":
+        args.output_format = "png"
+    args.extra_dict = {}
+    if str(args.extra_json or "").strip():
+        try:
+            parsed_extra = json.loads(args.extra_json)
+            if not isinstance(parsed_extra, dict):
+                raise ValueError("must be a JSON object")
+            args.extra_dict = parsed_extra
+        except ValueError as exc:
+            parser.error(f"--extra-json invalid: {exc}")
     if args.job_id:
         try:
             args.job_id = validate_job_id(args.job_id)
@@ -897,6 +1259,40 @@ def parse_args() -> argparse.Namespace:
         args.input_image_paths.append(path)
         args.input_image_bytes.append(content)
         args.input_image_mimes.append(mime_type)
+
+    args.input_file_bytes = None
+    args.input_file_name = ""
+    args.input_file_url = ""
+    if str(args.input_file or "").strip():
+        f_raw = str(args.input_file).strip()
+        if f_raw.lower().startswith(("https://", "http://")):
+            args.input_file_url = f_raw
+        else:
+            fpath = Path(f_raw).expanduser().resolve()
+            if not fpath.is_file():
+                parser.error(f"--input-file does not exist: {fpath}")
+            if fpath.stat().st_size > MAX_INPUT_BYTES:
+                parser.error("--input-file exceeds 30 MiB")
+            args.input_file_bytes = fpath.read_bytes()
+            args.input_file_name = fpath.name
+
+    args.input_video_bytes = None
+    args.input_video_name = ""
+    args.input_video_mime = "video/mp4"
+    args.input_video_url = ""
+    if str(args.input_video or "").strip():
+        v_raw = str(args.input_video).strip()
+        if v_raw.lower().startswith(("https://", "http://")):
+            args.input_video_url = v_raw
+        else:
+            vpath = Path(v_raw).expanduser().resolve()
+            if not vpath.is_file():
+                parser.error(f"--input-video does not exist: {vpath}")
+            if vpath.stat().st_size > 50 * 1024 * 1024:
+                parser.error("--input-video exceeds 50 MiB")
+            args.input_video_bytes = vpath.read_bytes()
+            args.input_video_name = vpath.name
+
     args.mask_bytes = None
     args.mask_mime = "image/png"
     if getattr(args, "mask", None):
@@ -915,6 +1311,11 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
+def _host_is_sync_only(base_url: str) -> bool:
+    low = base_url.lower()
+    return any(h in low for h in SYNC_ONLY_VENDOR_HOSTS)
+
+
 def configure_runtime(args: argparse.Namespace, connection: dict[str, Any]) -> None:
     args.base_url = validate_base_url(args.base_url or connection.get("base_url"))
     args.connection_id = args.connection_id or connection.get("id") or ""
@@ -925,28 +1326,28 @@ def configure_runtime(args: argparse.Namespace, connection: dict[str, Any]) -> N
         return
 
     args.model = args.model or connection.get("default_model") or DEFAULT_OPENAI_MODEL
-    if connection.get("m2a_protocol") and args.protocol == "auto":
-        args.protocol = "m2a"
+    conn_proto = str(connection.get("image_protocol") or "auto").strip().lower()
+    if args.protocol == "auto" and conn_proto and conn_proto != "auto":
+        args.protocol = conn_proto
 
-    expected_protocol = image_model_protocol(args.model, args.base_url)
-    if args.protocol == "m2a":
-        pass
-    else:
-        if not expected_protocol:
-            raise ValueError(f"Model is not recognized as an image model by this Skill: {args.model}")
-        if args.protocol == "auto":
-            args.protocol = expected_protocol
-        elif args.protocol != expected_protocol:
-            raise ValueError(f"{args.model} requires the {expected_protocol} protocol")
-        if args.protocol == "gemini" and args.size:
-            raise ValueError("--size is only supported for OpenAI/M2A models; use --aspect-ratio and --image-size for Gemini")
-        if args.protocol == "openai" and (args.aspect_ratio or args.image_size):
-            raise ValueError("--aspect-ratio and --image-size are only supported for Gemini or M2A models")
+    if args.protocol == "openai-images":
+        args.protocol = "openai"
+    elif args.protocol == "gemini-native":
+        args.protocol = "gemini"
 
-    quality_options = QUALITY_OPTIONS.get(args.model.lower(), set())
-    if args.quality and quality_options and args.quality not in quality_options:
-        supported = ", ".join(sorted(quality_options))
-        raise ValueError(f"--quality is not supported for {args.model}; accepted values: {supported}")
+    fallback_sync = image_model_protocol(args.model, args.base_url) or ("gemini" if "googleapis.com" in args.base_url.lower() else "openai")
+    args.fallback_sync_protocol = fallback_sync
+    args.auto_async_try = False
+
+    if args.protocol == "auto":
+        if "googleapis.com" in args.base_url.lower():
+            args.protocol = "gemini"
+        elif not _host_is_sync_only(args.base_url):
+            args.protocol = "async-tasks"
+            args.auto_async_try = True
+        else:
+            args.protocol = fallback_sync
+
     args.requested_size = args.size or ""
     if args.size:
         if is_exact_image_model(args.model):
@@ -954,26 +1355,12 @@ def configure_runtime(args: argparse.Namespace, connection: dict[str, Any]) -> N
             if not match:
                 raise ValueError(f"--size must use WIDTHxHEIGHT for {args.model}")
             width, height = map(int, match.groups())
-            if not (64 <= width <= 4096 and 64 <= height <= 4096):
-                raise ValueError(f"{args.model} width and height must each be 64-4096")
-            if width * height > 4096 * 4096:
-                raise ValueError(f"{args.model} total pixels must not exceed 4096x4096")
+            if not (64 <= width <= 8192 and 64 <= height <= 8192):
+                raise ValueError(f"{args.model} width and height must each be 64-8192")
             args.size = f"{width}x{height}"
             args.size_limited = False
-        elif is_nano_banana_model(args.model):
-            nano_size = args.size.strip()
-            dimensions = re.fullmatch(r"(\d+)\s*[xX×]\s*(\d+)", nano_size)
-            ratio = re.fullmatch(r"(\d+)\s*:\s*(\d+)", nano_size)
-            tier = re.fullmatch(r"([124])K", nano_size, re.IGNORECASE)
-            if dimensions and all(int(value) > 0 for value in dimensions.groups()):
-                args.size = f"{int(dimensions.group(1))}x{int(dimensions.group(2))}"
-            elif ratio and all(int(value) > 0 for value in ratio.groups()):
-                args.size = f"{int(ratio.group(1))}:{int(ratio.group(2))}"
-            elif tier:
-                args.size = f"{tier.group(1).upper()}K"
-            else:
-                raise ValueError("Nano Banana --size must be WIDTHxHEIGHT, WIDTH:HEIGHT, or 1K/2K/4K")
-            args.size_limited = False
+        elif is_nano_banana_model(args.model) or "seedream" in args.model.lower() or "midjourney" in args.model.lower():
+            args.size, args.size_limited = constrain_image_size(args.size, allow_high_res=True)
         else:
             args.size, args.size_limited = constrain_image_size(args.size)
     else:
@@ -1007,8 +1394,8 @@ def main() -> int:
         output = Path(args.output).expanduser().resolve()
         gallery_dir = Path(args.gallery_dir).expanduser().resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
-        has_refs = bool(args.input_image_bytes or args.input_image_urls)
-        mode = "image-to-image" if has_refs else "text-to-image"
+        has_refs = bool(args.input_image_bytes or args.input_image_urls or args.input_file_bytes or args.input_file_url or args.input_video_bytes or args.input_video_url or args.youtube_url)
+        mode = "upscale" if args.task == "upscale" else ("image-to-image" if has_refs else "text-to-image")
         job_id = args.job_id or f"codex-{datetime.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3)}"
         job_name = str(args.name or output.stem).strip()[:120] or output.stem
         created_at = now_iso()
@@ -1073,42 +1460,27 @@ def main() -> int:
 
         persist_history("running", {})
 
-        def generate_one(index: int) -> dict:
-            request_started_at = time.monotonic()
-            attempts = 0
-            progress.request_started(index)
-            remote_url = ""
-            try:
-                for attempt in range(args.retries + 1):
-                    attempts = attempt + 1
-                    try:
-                        if args.protocol == "gemini":
-                            image_bytes, mime_type, remote_url = generate_gemini(base_url, api_key, args)
-                        elif args.protocol == "m2a":
-                            image_bytes, mime_type, remote_url = generate_m2a(base_url, api_key, args)
-                        else:
-                            image_bytes, mime_type, remote_url = generate_openai(base_url, api_key, args)
-                        break
-                    except (TransientError, TimeoutError) as exc:
-                        if attempt >= args.retries:
-                            raise RuntimeError(
-                                f"Image {index} failed after {attempt + 1} attempts: {exc}"
-                            ) from exc
-                        delay = args.retry_delay * (2**attempt)
-                        progress.retry(index, attempt + 2, delay, exc)
-                        time.sleep(delay + random.uniform(0, min(1, delay * 0.1)))
+        out_lock = threading.Lock()
+        global_seq = [0]
+
+        def _save_batch_items(batch_items: list[tuple[bytes, str, str]], attempts: int, duration: float, expect_multi: bool) -> list[dict[str, Any]]:
+            saved_entries: list[dict[str, Any]] = []
+            multi = expect_multi or len(batch_items) > 1 or args.count > 1
+            for image_bytes, mime_type, remote_url in batch_items:
                 if not image_bytes:
                     raise RuntimeError("The API returned an empty image")
                 validate_image(image_bytes)
                 mime_type = output_image_mime(image_bytes, mime_type)
                 width, height = image_dimensions(image_bytes)
-                item_base = output if args.count == 1 else output.with_name(f"{output.stem}-{index:03d}{output.suffix}")
+                with out_lock:
+                    global_seq[0] += 1
+                    seq_idx = global_seq[0]
+                item_base = output if not multi else output.with_name(f"{output.stem}-{seq_idx:03d}{output.suffix}")
                 item_output = item_base.with_suffix(image_extension(mime_type))
                 item_output.write_bytes(image_bytes)
-                duration = time.monotonic() - request_started_at
-                progress.request_completed(index, duration, len(image_bytes), width, height)
+                progress.request_completed(seq_idx, duration, len(image_bytes), width, height)
                 entry: dict[str, Any] = {
-                    "index": index,
+                    "index": seq_idx,
                     "bytes": len(image_bytes),
                     "mime_type": mime_type,
                     "width": width,
@@ -1119,36 +1491,103 @@ def main() -> int:
                 }
                 if remote_url:
                     entry["remote_url"] = remote_url
-                return entry
-            except (RuntimeError, ValueError, OSError) as exc:
-                duration = time.monotonic() - request_started_at
-                progress.request_failed(index, duration, exc)
-                raise ImageTaskError(str(exc), attempts, duration) from exc
+                if not args.no_progress:
+                    print(f"[partial_json] {json.dumps(entry, ensure_ascii=False)}", file=sys.stderr, flush=True)
+                saved_entries.append(entry)
+            return saved_entries
 
-        results = []
-        failures = []
-        with ThreadPoolExecutor(max_workers=min(args.concurrency, args.count)) as executor:
-            futures = {executor.submit(generate_one, index): index for index in range(1, args.count + 1)}
-            for future in as_completed(futures):
-                index = futures[future]
+        def _dispatch_protocol(proto: str, batch_n: int = 1) -> list[tuple[bytes, str, str]]:
+            if proto == "async-tasks":
+                return generate_async_task(base_url, api_key, args, batch_n=batch_n)
+            if proto == "gemini":
+                return generate_gemini(base_url, api_key, args)
+            if proto == "openai-chat":
+                return generate_openai_chat(base_url, api_key, args)
+            if proto == "openai-responses":
+                return generate_openai_responses(base_url, api_key, args)
+            return generate_openai(base_url, api_key, args)
+
+        results: list[dict[str, Any]] = []
+        failures: list[dict[str, Any]] = []
+
+        # Fast-path for async-tasks with n <= 10: submit a single server-side batch task (with automatic sync fallback if auto_async_try)
+        run_sync_workers = True
+        if args.protocol == "async-tasks" and args.count <= 10:
+            req_started = time.monotonic()
+            progress.request_started(1)
+            try:
+                mj = "midjourney" in args.model.lower()
+                batch_items = _dispatch_protocol("async-tasks", batch_n=1 if mj else args.count)
+                results.extend(_save_batch_items(batch_items, 1, time.monotonic() - req_started, args.count > 1))
+                run_sync_workers = False
+            except AsyncTaskUnsupportedError:
+                if args.auto_async_try:
+                    args.protocol = args.fallback_sync_protocol
+                    job_context["protocol"] = args.protocol
+                    manifest_payload["protocol"] = args.protocol
+                    run_sync_workers = True
+                else:
+                    raise
+            except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
+                dur = time.monotonic() - req_started
+                progress.request_failed(1, dur, exc)
+                failures.append({"index": 1, "attempts": 1, "duration_seconds": round(dur, 3), "error": str(exc)})
+                run_sync_workers = False
+
+        if run_sync_workers:
+            def generate_one(index: int) -> list[dict[str, Any]]:
+                request_started_at = time.monotonic()
+                attempts = 0
+                progress.request_started(index)
                 try:
-                    item_res = future.result()
-                    results.append(item_res)
-                    if not args.no_progress:
-                        print(f"[partial_json] {json.dumps(item_res, ensure_ascii=False)}", file=sys.stderr, flush=True)
-                except ImageTaskError as exc:
-                    failures.append({
-                        "index": index,
-                        "attempts": exc.attempts,
-                        "duration_seconds": round(exc.duration_seconds, 3),
-                        "error": str(exc),
-                    })
+                    batch_items: list[tuple[bytes, str, str]] = []
+                    for attempt in range(args.retries + 1):
+                        attempts = attempt + 1
+                        try:
+                            try:
+                                batch_items = _dispatch_protocol(args.protocol, batch_n=1)
+                            except AsyncTaskUnsupportedError:
+                                if args.auto_async_try:
+                                    args.protocol = args.fallback_sync_protocol
+                                    batch_items = _dispatch_protocol(args.protocol, batch_n=1)
+                                else:
+                                    raise
+                            break
+                        except (TransientError, TimeoutError) as exc:
+                            if attempt >= args.retries:
+                                raise RuntimeError(
+                                    f"Image {index} failed after {attempt + 1} attempts: {exc}"
+                                ) from exc
+                            delay = args.retry_delay * (2**attempt)
+                            progress.retry(index, attempt + 2, delay, exc)
+                            time.sleep(delay + random.uniform(0, min(1, delay * 0.1)))
+                    return _save_batch_items(batch_items, attempts, time.monotonic() - request_started_at, args.count > 1)
+                except (RuntimeError, ValueError, OSError) as exc:
+                    duration = time.monotonic() - request_started_at
+                    progress.request_failed(index, duration, exc)
+                    raise ImageTaskError(str(exc), attempts, duration) from exc
+
+            worker_total = 1 if "midjourney" in args.model.lower() else args.count
+            with ThreadPoolExecutor(max_workers=min(args.concurrency, worker_total)) as executor:
+                futures = {executor.submit(generate_one, index): index for index in range(1, worker_total + 1)}
+                for future in as_completed(futures):
+                    index = futures[future]
+                    try:
+                        results.extend(future.result())
+                    except ImageTaskError as exc:
+                        failures.append({
+                            "index": index,
+                            "attempts": exc.attempts,
+                            "duration_seconds": round(exc.duration_seconds, 3),
+                            "error": str(exc),
+                        })
+
         results.sort(key=lambda item: item["index"])
         failures.sort(key=lambda item: item["index"])
         progress.complete()
         total_duration = time.monotonic() - progress.started_at
         completed_at = now_iso()
-        status = "failed" if failures else "completed"
+        status = "failed" if (failures and not results) else "completed"
         result = {
             "media_type": "image",
             "model": args.model,

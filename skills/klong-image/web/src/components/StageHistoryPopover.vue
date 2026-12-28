@@ -1,10 +1,11 @@
 <template>
   <div v-if="items.length" ref="rootEl" class="ka-hist-pop-wrap">
     <button
+      ref="triggerEl"
       type="button"
       class="ka-hist-trigger"
       :class="{ open: isOpen, 'has-active': Boolean(activeId) }"
-      @click="isOpen = !isOpen"
+      @click="toggleOpen"
     >
       <span v-if="runningCount > 0" class="ka-hist-live-dot" aria-hidden="true"></span>
       <Icon v-else icon="lucide:history" width="13.5" height="13.5" class="ka-hist-trigger-icon" />
@@ -13,34 +14,64 @@
       <Icon icon="lucide:chevron-down" width="13" height="13" class="ka-hist-chevron" :class="{ open: isOpen }" />
     </button>
 
-    <Transition name="ka-pop">
-      <div v-if="isOpen" class="ka-hist-panel" role="dialog" :aria-label="panelTitle">
-        <header class="ka-hist-head">
-          <div class="ka-hist-head-left">
-            <strong>{{ panelTitle }}</strong>
-            <span>{{ items.length }} 条</span>
+    <Teleport to="body">
+      <Transition name="ka-fade">
+        <div
+          v-if="isOpen && isMobileSheet"
+          class="ka-sheet-backdrop"
+          aria-hidden="true"
+          @click="isOpen = false"
+        ></div>
+      </Transition>
+
+      <Transition :name="isMobileSheet ? 'ka-sheet' : 'ka-pop'">
+        <div
+          v-if="isOpen"
+          ref="panelEl"
+          class="ka-hist-panel is-teleported"
+          :class="{ 'is-mobile-sheet': isMobileSheet }"
+          :style="isMobileSheet ? undefined : panelFloatingStyle"
+          role="dialog"
+          :aria-label="panelTitle"
+        >
+          <div v-if="isMobileSheet" class="ka-sheet-top">
+            <span class="ka-sheet-handle" aria-hidden="true"></span>
           </div>
-          <div class="ka-hist-head-actions">
-            <button
-              v-if="failedIds.length"
-              type="button"
-              class="ka-hist-head-btn warn"
-              title="一键清理所有失败的任务记录"
-              @click="emitClearFailed"
-            >
-              清除失败 ({{ failedIds.length }})
-            </button>
-            <button
-              v-if="deletableIds.length"
-              type="button"
-              class="ka-hist-head-btn"
-              title="清空任务记录列表（不影响作品归档中已保存的原图）"
-              @click="emitClearAll"
-            >
-              清空记录
-            </button>
-          </div>
-        </header>
+          <header class="ka-hist-head">
+            <div class="ka-hist-head-left">
+              <strong>{{ panelTitle }}</strong>
+              <span>{{ items.length }} 条</span>
+            </div>
+            <div class="ka-hist-head-actions">
+              <button
+                v-if="failedIds.length"
+                type="button"
+                class="ka-hist-head-btn warn"
+                title="一键清理所有失败的任务记录"
+                @click="emitClearFailed"
+              >
+                清除失败 ({{ failedIds.length }})
+              </button>
+              <button
+                v-if="deletableIds.length"
+                type="button"
+                class="ka-hist-head-btn"
+                title="清空任务记录列表（不影响作品库中已保存的原图）"
+                @click="emitClearAll"
+              >
+                清空记录
+              </button>
+              <button
+                v-if="isMobileSheet"
+                type="button"
+                class="ka-icon-btn"
+                aria-label="关闭"
+                @click="isOpen = false"
+              >
+                <Icon icon="lucide:x" width="15" height="15" />
+              </button>
+            </div>
+          </header>
 
         <div class="ka-hist-list">
           <button
@@ -135,15 +166,16 @@
               </button>
             </div>
           </div>
+          </div>
         </div>
-      </div>
-    </Transition>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { deriveSmartJobTitle } from '../studioRuntime'
 
 export interface HistoryRecordItem {
@@ -188,7 +220,50 @@ const emit = defineEmits<{
 }>()
 
 const rootEl = ref<HTMLElement | null>(null)
+const triggerEl = ref<HTMLButtonElement | null>(null)
+const panelEl = ref<HTMLElement | null>(null)
 const isOpen = ref(false)
+const isMobileSheet = ref(false)
+const pos = reactive({ top: 60, left: 16, width: 358 })
+
+const panelFloatingStyle = computed(() => ({
+  top: `${pos.top}px`,
+  left: `${pos.left}px`,
+  width: `${pos.width}px`,
+}))
+
+function updatePosition() {
+  isMobileSheet.value = typeof window !== 'undefined' && window.innerWidth <= 820
+  if (isMobileSheet.value) return
+  const btn = triggerEl.value
+  if (!btn) return
+  const rect = btn.getBoundingClientRect()
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const w = Math.min(358, vw - 24)
+  let left = rect.right - w
+  if (left < 12) left = 12
+  if (left + w > vw - 12) left = Math.max(12, vw - w - 12)
+  let top = rect.bottom + 7
+  const panelH = panelEl.value?.offsetHeight || 360
+  if (top + panelH > vh - 12 && rect.top > panelH + 16) {
+    top = Math.max(12, rect.top - panelH - 7)
+  }
+  pos.width = w
+  pos.left = left
+  pos.top = top
+}
+
+async function toggleOpen() {
+  if (isOpen.value) {
+    isOpen.value = false
+    return
+  }
+  updatePosition()
+  isOpen.value = true
+  await nextTick()
+  updatePosition()
+}
 
 function itemTitle(item: HistoryRecordItem): string {
   return deriveSmartJobTitle(item.prompt, item.name, props.mediaType)
@@ -250,12 +325,12 @@ function formatRelTime(iso?: string): string {
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-function onDocPointerDown(event: MouseEvent) {
-  if (!isOpen.value) return
+function onDocPointerDown(event: PointerEvent | MouseEvent) {
+  if (!isOpen.value || isMobileSheet.value) return
   const target = event.target as Node | null
-  if (rootEl.value && target && !rootEl.value.contains(target)) {
-    isOpen.value = false
-  }
+  if (!target) return
+  if (rootEl.value?.contains(target) || panelEl.value?.contains(target)) return
+  isOpen.value = false
 }
 
 function onDocKeydown(event: KeyboardEvent) {
@@ -264,13 +339,21 @@ function onDocKeydown(event: KeyboardEvent) {
   }
 }
 
+function onViewportChange() {
+  if (isOpen.value) updatePosition()
+}
+
 onMounted(() => {
-  document.addEventListener('mousedown', onDocPointerDown)
+  document.addEventListener('pointerdown', onDocPointerDown)
   document.addEventListener('keydown', onDocKeydown)
+  window.addEventListener('resize', onViewportChange)
+  window.addEventListener('scroll', onViewportChange, true)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onDocPointerDown)
+  document.removeEventListener('pointerdown', onDocPointerDown)
   document.removeEventListener('keydown', onDocKeydown)
+  window.removeEventListener('resize', onViewportChange)
+  window.removeEventListener('scroll', onViewportChange, true)
 })
 </script>

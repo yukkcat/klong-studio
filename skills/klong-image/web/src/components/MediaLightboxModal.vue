@@ -3,6 +3,15 @@
     <div v-if="item" class="ka-backdrop" @mousedown.self="$emit('close')">
       <section class="ka-lightbox" role="dialog" aria-modal="true" aria-label="检视作品">
         <div class="ka-lightbox-stage">
+          <button
+            type="button"
+            class="ka-lightbox-close-float"
+            title="关闭 (Esc)"
+            aria-label="关闭预览"
+            @click.stop="$emit('close')"
+          >
+            <Icon icon="lucide:x" width="15" height="15" />
+          </button>
           <video v-if="item.media_type === 'video'" :src="item.url" controls autoplay loop playsinline></video>
           <template v-else>
             <img :src="item.url" :alt="item.name" referrerpolicy="no-referrer" />
@@ -29,9 +38,21 @@
         <aside class="ka-lightbox-aside">
           <div class="ka-lightbox-head">
             <strong>{{ item.name }}</strong>
-            <button type="button" class="ka-icon-btn" title="关闭 (Esc)" @click="$emit('close')">
-              <Icon icon="lucide:x" width="15" height="15" />
-            </button>
+            <div class="ka-inline-actions" style="flex-shrink: 0">
+              <button
+                v-if="source === 'gallery' && item.id"
+                type="button"
+                class="ka-icon-btn"
+                :class="{ 'is-starred-btn': Boolean(item.starred) }"
+                :title="item.starred ? '取消星标收藏' : '加入星标收藏'"
+                @click="$emit('toggle-star')"
+              >
+                <Icon :icon="item.starred ? 'lucide:star-filled' : 'lucide:star'" width="15" height="15" />
+              </button>
+              <button type="button" class="ka-icon-btn" title="关闭 (Esc)" @click="$emit('close')">
+                <Icon icon="lucide:x" width="15" height="15" />
+              </button>
+            </div>
           </div>
 
           <div v-if="item.model || dimensions || formattedBytes" class="ka-lightbox-meta">
@@ -135,6 +156,10 @@
                   <Icon icon="lucide:video" width="14" height="14" />
                   <span>设为参考视频</span>
                 </button>
+                <button type="button" class="ka-btn" @click="$emit('upscale-video')">
+                  <Icon icon="lucide:maximize-2" width="13.5" height="13.5" />
+                  <span>2× 视频超分</span>
+                </button>
                 <button v-if="item.prompt" type="button" class="ka-btn" @click="$emit('reuse-video-prompt')">
                   <Icon icon="lucide:sparkles" width="14" height="14" />
                   <span>复用提示词</span>
@@ -216,6 +241,8 @@ defineEmits<{
   (e: 'send-to-video'): void
   (e: 'apply-prompt-card'): void
   (e: 'video-action', mode: 'generate' | 'edit' | 'extend'): void
+  (e: 'upscale-video'): void
+  (e: 'toggle-star'): void
   (e: 'reuse-video-prompt'): void
   (e: 'download'): void
   (e: 'delete'): void

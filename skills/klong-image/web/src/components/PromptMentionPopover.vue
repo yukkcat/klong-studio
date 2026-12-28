@@ -338,7 +338,7 @@ function onMissingBindingClick(b: ParsedPromptBinding) {
   else emit('request-upload-image', offset)
 }
 
-function onDocPointerDown(ev: MouseEvent) {
+function onDocPointerDown(ev: PointerEvent | MouseEvent) {
   if (!menuOpen.value) return
   if (rootEl.value && !rootEl.value.contains(ev.target as Node)) {
     menuOpen.value = false
@@ -346,11 +346,11 @@ function onDocPointerDown(ev: MouseEvent) {
 }
 
 onMounted(() => {
-  document.addEventListener('mousedown', onDocPointerDown)
+  document.addEventListener('pointerdown', onDocPointerDown)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onDocPointerDown)
+  document.removeEventListener('pointerdown', onDocPointerDown)
 })
 
 defineExpose({
@@ -378,7 +378,7 @@ defineExpose({
       <div v-if="menuOpen && totalRows > 0" class="ka-mention-popover" role="listbox" aria-label="引用参考素材">
       <div class="ka-mention-head">
         <span>选择或上传要引用的参考素材</span>
-        <small>↑↓ 切换 / Enter 插入</small>
+        <small class="ka-mention-kbd-hint">↑↓ 切换 / Enter 插入</small>
       </div>
 
       <div class="ka-mention-list">
@@ -389,7 +389,8 @@ defineExpose({
           class="ka-mention-row"
           :class="{ active: activeRowIdx === idx }"
           @mouseenter="activeRowIdx = idx; emit('highlight-asset', item.key)"
-          @mousedown.prevent="insertTagText(item.tag)"
+          @mousedown.prevent
+          @click="insertTagText(item.tag)"
         >
           <span class="ka-mention-thumb">
             <img v-if="item.modality === 'image' && item.previewUrl" :src="item.previewUrl" alt="" />
@@ -426,7 +427,8 @@ defineExpose({
           class="ka-mention-row is-action"
           :class="{ active: activeRowIdx === filteredAssets.length + aIdx }"
           @mouseenter="activeRowIdx = filteredAssets.length + aIdx"
-          @mousedown.prevent="triggerQuickAction(act.action)"
+          @mousedown.prevent
+          @click="triggerQuickAction(act.action)"
         >
           <span class="ka-mention-thumb is-icon">
             <Icon :icon="act.icon" width="15" height="15" />

@@ -1,6 +1,6 @@
 ---
 name: klong-image
-description: Launch Klong Studio (小恐龙工作台), deploy it via Docker/1Panel, browse curated prompt libraries, or generate and edit images (GPT Image 2/2.5/2.6 with GIF/SVG/Mask, Seedream 5.5, Grok Imagine 2.0, Nano Banana, Gemini) and videos (all 11 models including Seedance 2.5/2.0, Grok Imagine Video 1.5, Wan 3.0, MAGI-2, MiniMax H3, Muse Video) through the Klong API.
+description: Launch Klong Studio (小恐龙工作台 v2.0.0), deploy it via Docker/1Panel, browse 1,742 open-source prompts, or generate and edit images (Async /v1/images/tasks, OpenAI Images/Chat/Responses, Gemini /v1beta with Banana 3 8K/Upscale/Layers/Transparent PNG and PDF/MP4/YouTube inputs, GPT Image GIF/SVG/Mask, Seedream, Midjourney) and videos (OpenAI /v1/videos and Google Veo :predictLongRunning across Seedance, Kling, PixVerse, MiniMax, HappyWan, Grok, Muse, and 2x Upscale).
 ---
 
 # 小恐龙工作台 & 多模态创作 Skill (Klong Studio)
@@ -101,26 +101,3 @@ python3 <skill-dir>/scripts/generate_video.py \
 ```
 
 脚本会在 `stderr` 实时汇报排队与渲染进度，完成后在 `stdout` 输出结构化任务 JSON 并将 `.mp4` 归档至共享作品目录。
-
----
-
-## 4. 云端加密提示词库检索与同款改写 (`scripts/prompt_skill.py`)
-
-全量高分提示词库已通过 AES-256-GCM 加密托管于云端服务端，通过标准对话计费模型 `klong-prompt-pro`（`POST /v1/chat/completions`）按当前配置的 `KLONG_API_KEY` 鉴权并扣减额度：
-
-```bash
-# 按创作主题检索并合成专业生图提示词
-python3 <skill-dir>/scripts/prompt_skill.py \
-  --query "3D 毛绒盲盒小恐龙，柔和摄影棚布光，多角度表情包" \
-  --media image
-
-# 生成专业视频镜头运动与光影提示词
-python3 <skill-dir>/scripts/prompt_skill.py \
-  --query "赛博朋克雨夜霓虹街头滑板少年一镜到底跟拍" \
-  --media video
-
-# 解锁指定灵感橱窗卡片并在原风格基础上定制改写主体
-python3 <skill-dir>/scripts/prompt_skill.py \
-  --unlock "banana-prompt-quicker:c52427c7a1ca20a8" \
-  --twist "将海报主角替换为透明机械质感的小恐龙"
-```

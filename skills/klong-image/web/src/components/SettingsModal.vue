@@ -113,14 +113,50 @@
               />
             </div>
 
-            <label v-if="!editingConnection?.readonly" class="ka-check-row">
-              <input
-                type="checkbox"
-                :checked="connectionForm.m2a_protocol"
-                @change="$emit('update-form', { m2a_protocol: ($event.target as HTMLInputElement).checked })"
-              />
-              <span>启用 Media2API 扩展协议头（仅特定上游网关需要）</span>
-            </label>
+            <div v-if="!editingConnection?.readonly" class="ka-field">
+              <div class="ka-label">
+                <span>协议适配 (Protocol)</span>
+                <small class="ka-label-hint">自动适配下网关默认优先异步任务并自动回退</small>
+              </div>
+              <div class="ka-field-row is-compact-selects ka-proto-select-grid">
+                <div class="ka-field">
+                  <small class="ka-proto-sub-label">图像协议</small>
+                  <CustomSelect
+                    :model-value="connectionForm.image_protocol || 'auto'"
+                    :options="imageProtocolOptions"
+                    variant="field"
+                    sheet-title="选择图像接口协议"
+                    :searchable="false"
+                    :min-menu-width="228"
+                    @update:model-value="$emit('update-form', { image_protocol: String($event) })"
+                  />
+                </div>
+                <div class="ka-field">
+                  <small class="ka-proto-sub-label">对话协议</small>
+                  <CustomSelect
+                    :model-value="connectionForm.chat_protocol || 'auto'"
+                    :options="chatProtocolOptions"
+                    variant="field"
+                    sheet-title="选择对话接口协议"
+                    :searchable="false"
+                    :min-menu-width="228"
+                    @update:model-value="$emit('update-form', { chat_protocol: String($event) })"
+                  />
+                </div>
+                <div class="ka-field">
+                  <small class="ka-proto-sub-label">视频协议</small>
+                  <CustomSelect
+                    :model-value="connectionForm.video_protocol || 'auto'"
+                    :options="videoProtocolOptions"
+                    variant="field"
+                    sheet-title="选择视频接口协议"
+                    :searchable="false"
+                    :min-menu-width="228"
+                    @update:model-value="$emit('update-form', { video_protocol: String($event) })"
+                  />
+                </div>
+              </div>
+            </div>
 
             <div class="ka-conn-summary-row">
               <span v-if="hasSyncedAny">
@@ -540,6 +576,8 @@
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
 import { computed } from 'vue'
+import type { ConnectionChatProtocol, ConnectionImageProtocol, ConnectionVideoProtocol } from '../imageModels'
+import CustomSelect, { type SelectOption } from './CustomSelect.vue'
 import SegmentedTabs, { type TabOption } from './SegmentedTabs.vue'
 
 const props = defineProps<{
@@ -554,7 +592,15 @@ const props = defineProps<{
   connections: Array<any>
   editingConnectionId: string
   editingConnection: Record<string, any> | null
-  connectionForm: { name: string; base_url: string; api_key: string; default_model: string; m2a_protocol: boolean }
+  connectionForm: {
+    name: string
+    base_url: string
+    api_key: string
+    default_model: string
+    image_protocol: ConnectionImageProtocol
+    chat_protocol: ConnectionChatProtocol
+    video_protocol: ConnectionVideoProtocol
+  }
   testingConnection: boolean
   savingConnection: boolean
   syncedCounts: { image: number; video: number; chat: number }
@@ -628,6 +674,29 @@ const retryOptions = [
   { value: 0, label: '不重试' },
   { value: 1, label: '重试 1 次' },
   { value: 2, label: '重试 2 次' },
+]
+
+const imageProtocolOptions: SelectOption[] = [
+  { value: 'auto', label: '自动适配 (异步优先)', sublabel: '网关优先 /v1/images/tasks，不支持自动回退' },
+  { value: 'async-tasks', label: '异步任务 (/v1/images/tasks)', sublabel: '任务轮询防超时，支持页面刷新续取' },
+  { value: 'openai-images', label: 'OpenAI 图像 (/v1/images)', sublabel: '标准 generations / edits 接口' },
+  { value: 'gemini-native', label: 'Gemini 原生 (/v1beta)', sublabel: '支持 8K、透明图层、无损直超分与视频/PDF输入' },
+  { value: 'openai-chat', label: 'Chat 生图 (/v1/chat)', sublabel: 'OpenRouter / 多模态对话出图' },
+  { value: 'openai-responses', label: 'Responses (/v1/responses)', sublabel: 'OpenAI Responses image_generation 工具' },
+]
+
+const chatProtocolOptions: SelectOption[] = [
+  { value: 'auto', label: '自动适配', sublabel: '按接口地址与多模态视频附件自动选择' },
+  { value: 'openai-chat', label: 'OpenAI Chat (/v1/chat)', sublabel: '通用 /v1/chat/completions 流式协议' },
+  { value: 'openai-responses', label: 'OpenAI Responses (/v1/responses)', sublabel: '新一代 Responses 流式推理与工具协议' },
+  { value: 'gemini-native', label: 'Gemini 原生 (/v1beta)', sublabel: '原生支持 MP4 视频理解 (识视频) 与 YouTube' },
+  { value: 'anthropic-messages', label: 'Anthropic (/v1/messages)', sublabel: 'Claude 原生 Messages 流式与扩展思考' },
+]
+
+const videoProtocolOptions: SelectOption[] = [
+  { value: 'auto', label: '自动适配', sublabel: '默认 /v1/videos，Google 官方自动切 Veo 预测' },
+  { value: 'openai-videos', label: '视频任务 (/v1/videos)', sublabel: '通用异步视频任务创建与轮询' },
+  { value: 'gemini-predict', label: 'Veo 原生 (:predictLongRunning)', sublabel: 'Google Gemini / Vertex Veo 异步长任务' },
 ]
 
 const hasSyncedAny = computed(() => (

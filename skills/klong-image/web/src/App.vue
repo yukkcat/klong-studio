@@ -191,8 +191,16 @@
                       <div v-if="editingUserMsgId === msg.id" class="ka-user-edit-card">
                         <div v-if="editingUserAssetIds.length" class="ka-user-refs" style="justify-content: flex-start">
                           <div v-for="aid in editingUserAssetIds" :key="aid" class="ka-ref-tile" style="width: 44px; height: 44px">
-                            <img v-if="assetById(aid)" :src="assetById(aid)?.url" alt="参考图" />
-                            <button type="button" class="ka-ref-del" title="移除此附图" @click="removeEditingUserAsset(aid)">
+                            <video
+                              v-if="assetById(aid)?.media_type === 'video'"
+                              :src="assetById(aid)?.url"
+                              muted
+                              playsinline
+                              preload="metadata"
+                              style="width: 100%; height: 100%; object-fit: cover"
+                            ></video>
+                            <img v-else-if="assetById(aid)" :src="assetById(aid)?.url" alt="参考素材" />
+                            <button type="button" class="ka-ref-del" title="移除此素材" @click="removeEditingUserAsset(aid)">
                               <Icon icon="lucide:x" width="10" height="10" />
                             </button>
                           </div>
@@ -224,8 +232,18 @@
                       <template v-else>
                         <div v-if="msg.asset_ids?.length" class="ka-user-refs">
                           <template v-for="aid in msg.asset_ids" :key="aid">
+                            <video
+                              v-if="assetById(aid)?.media_type === 'video'"
+                              :src="assetById(aid)?.url"
+                              muted
+                              controls
+                              playsinline
+                              preload="metadata"
+                              class="ka-user-ref-thumb"
+                              style="object-fit: cover"
+                            ></video>
                             <img
-                              v-if="assetById(aid)"
+                              v-else-if="assetById(aid)"
                               :src="assetById(aid)?.url"
                               alt="参考图"
                               class="ka-user-ref-thumb"
@@ -463,7 +481,7 @@
                                   :disabled="rerunningInspectorJob"
                                   @click="resumeFailedAgentVideoJob(jref, agentJobsById[jref.id])"
                                 >
-                                  <Icon :icon="rerunningInspectorJob ? 'lucide:loader-circle' : 'lucide:cloud-download'" :class="{ spin: rerunningInspectorJob }" width="12" height="12" />续取成片
+                                  <Icon :icon="rerunningInspectorJob ? 'lucide:loader-circle' : 'lucide:cloud-download'" :class="{ spin: rerunningInspectorJob }" width="12" height="12" />{{ agentJobsById[jref.id].media_type === 'video' ? '续取成片' : '续取结果' }}
                                 </button>
                                 <button
                                   v-if="jref.prompt"
@@ -592,27 +610,52 @@
                               :class="{ 'is-highlight': Boolean(msg.is_error || retryModelMenuMsgId === msg.id) }"
                               :disabled="isAgentRunning"
                               title="切换其他模型重跑本轮（适合 429 繁忙或效果对比）"
-                              @click.stop="toggleRetryModelMenu(msg.id)"
+                              @click.stop="toggleRetryModelMenu(msg.id, $event)"
                             >
                               <Icon icon="lucide:chevrons-up-down" width="12" height="12" />
                               <span>{{ msg.is_error ? '换模型重试' : '换模型' }}</span>
                             </button>
-                            <div v-if="retryModelMenuMsgId === msg.id" class="ka-retry-model-popover" @click.stop>
-                              <div class="ka-retry-model-head">选择模型重跑此轮</div>
-                              <div class="ka-retry-model-list">
-                                <button
-                                  v-for="opt in retryModelOptions"
-                                  :key="String(opt.value)"
-                                  type="button"
-                                  class="ka-retry-model-item"
-                                  :class="{ active: opt.label === cleanMsgModelLabel(msg.model) }"
-                                  @click="regenerateWithModelOption(msg, opt)"
+                            <Teleport to="body">
+                              <template v-if="retryModelMenuMsgId === msg.id">
+                                <div
+                                  v-if="windowWidth <= 820"
+                                  class="ka-select-backdrop"
+                                  @click="retryModelMenuMsgId = ''"
+                                ></div>
+                                <div
+                                  class="ka-retry-model-popover"
+                                  :class="{ 'is-mobile-sheet': windowWidth <= 820 }"
+                                  :style="windowWidth <= 820 ? undefined : retryMenuFloatingStyle"
+                                  @click.stop
                                 >
-                                  <span class="ka-retry-model-name">{{ opt.label }}</span>
-                                  <small v-if="opt.group" class="ka-retry-model-group">{{ opt.group }}</small>
-                                </button>
-                              </div>
-                            </div>
+                                  <div class="ka-retry-model-head">
+                                    <span>选择模型重跑此轮</span>
+                                    <button
+                                      v-if="windowWidth <= 820"
+                                      type="button"
+                                      class="ka-icon-btn ka-xs-icon"
+                                      aria-label="关闭"
+                                      @click="retryModelMenuMsgId = ''"
+                                    >
+                                      <Icon icon="lucide:x" width="14" height="14" />
+                                    </button>
+                                  </div>
+                                  <div class="ka-retry-model-list">
+                                    <button
+                                      v-for="opt in retryModelOptions"
+                                      :key="String(opt.value)"
+                                      type="button"
+                                      class="ka-retry-model-item"
+                                      :class="{ active: opt.label === cleanMsgModelLabel(msg.model) }"
+                                      @click="regenerateWithModelOption(msg, opt)"
+                                    >
+                                      <span class="ka-retry-model-name">{{ opt.label }}</span>
+                                      <small v-if="opt.group" class="ka-retry-model-group">{{ opt.group }}</small>
+                                    </button>
+                                  </div>
+                                </div>
+                              </template>
+                            </Teleport>
                           </div>
 
                           <button
@@ -695,7 +738,7 @@
               <input
                 ref="agentFileInput"
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
                 multiple
                 style="display: none"
                 @change="onAgentFilePick"
@@ -707,30 +750,38 @@
                 @dragleave="agentDragOver = false"
                 @drop.prevent="onAgentDrop"
               >
-                <!-- Attached Image Thumbnails (Horizontal Strip Above Textarea) -->
+                <!-- Attached Image/Video Thumbnails (Horizontal Strip Above Textarea) -->
                 <div v-if="agentAttachedAssets.length" class="ka-composer-attachments">
                   <div v-for="a in agentAttachedAssets" :key="a.id" class="ka-ref-tile ka-composer-thumb">
-                    <img :src="a.url" :alt="a.name" />
-                    <button type="button" class="ka-ref-del" title="移除此参考图" @click="removeAgentAsset(a.id)">
+                    <video
+                      v-if="a.media_type === 'video'"
+                      :src="a.url"
+                      muted
+                      playsinline
+                      preload="metadata"
+                      style="width: 100%; height: 100%; object-fit: cover"
+                    ></video>
+                    <img v-else :src="a.url" :alt="a.name" />
+                    <button type="button" class="ka-ref-del" title="移除此素材" @click="removeAgentAsset(a.id)">
                       <Icon icon="lucide:x" width="10" height="10" />
                     </button>
                   </div>
                 </div>
 
-                <!-- Quick Asset Reference Strip (+ Direct Local Upload Tile) -->
+                <!-- Quick Asset Reference Strip (+ Direct Local Image/Video Upload Tile) -->
                 <div v-if="agentAssetPickerOpen" class="ka-composer-asset-strip">
                   <button
                     type="button"
                     class="ka-ref-dash"
                     style="width: 44px; height: 44px; flex-shrink: 0; font-size: 10.5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px"
-                    title="从本地相册或电脑上传图片"
+                    title="从本地上传图片或视频（支持识图与识视频）"
                     @click="agentFileInput?.click()"
                   >
                     <Icon icon="lucide:upload" width="13.5" height="13.5" />
                     <span>上传</span>
                   </button>
                   <div
-                    v-for="img in boardImageAssets.slice(0, 10)"
+                    v-for="img in boardAssets.slice(0, 12)"
                     :key="img.id"
                     role="button"
                     tabindex="0"
@@ -740,12 +791,20 @@
                     @click="attachAgentAsset(img)"
                     @keydown.enter.prevent="attachAgentAsset(img)"
                   >
-                    <img :src="img.url" :alt="img.name" />
+                    <video
+                      v-if="img.media_type === 'video'"
+                      :src="img.url"
+                      muted
+                      playsinline
+                      preload="metadata"
+                      style="width: 100%; height: 100%; object-fit: cover"
+                    ></video>
+                    <img v-else :src="img.url" :alt="img.name" />
                     <button
                       type="button"
                       class="ka-ref-del"
-                      title="删除此引用图片"
-                      aria-label="删除此引用图片"
+                      title="删除此引用素材"
+                      aria-label="删除此引用素材"
                       @click.stop="deleteQuickReferenceAsset(img)"
                     >
                       <Icon icon="lucide:x" width="10" height="10" />
@@ -772,8 +831,8 @@
                       class="ka-composer-icon-pill is-attach"
                       :class="{ active: agentAssetPickerOpen || agentAttachedAssets.length > 0 }"
                       :disabled="uploadingAgentImage"
-                      :title="boardImageAssets.length ? '上传本地图片或引用近期作品' : '上传或粘贴参考图'"
-                      aria-label="添加参考图"
+                      :title="boardAssets.length ? '上传图片/视频或引用近期作品（支持识图识视频）' : '上传或粘贴图片/视频'"
+                      aria-label="添加图片或视频素材"
                       @click="onAgentRefClick"
                     >
                       <Icon v-if="uploadingAgentImage" icon="lucide:loader-circle" class="spin" width="14.5" height="14.5" />
@@ -925,11 +984,11 @@
           v-else-if="activeView === 'create'"
           key="create"
           class="ka-workbench"
-          :class="`is-mobile-${mobileStudioPane}`"
+          :class="`is-mobile-${mobileImagePane}`"
         >
           <div class="ka-mobile-studio-switch">
             <SegmentedTabs
-              v-model="mobileStudioPane"
+              v-model="mobileImagePane"
               :options="mobileImagePaneOptions"
               variant="capsule"
               size="sm"
@@ -940,7 +999,7 @@
 
           <aside class="ka-control-card" aria-label="生图控制栏">
             <div class="ka-control-scroll">
-            <div class="ka-field">
+            <div v-if="form.task !== 'upscale'" class="ka-field">
               <div class="ka-label">
                 <span>画面提示词</span>
                 <button
@@ -960,16 +1019,27 @@
                 :can-upload-image="inputImages.length < MAX_INPUT_IMAGES"
                 :can-pick-gallery-image="inputImages.length < MAX_INPUT_IMAGES && allImageAssets.length > 0"
                 placeholder="描述画面主体、构图、光线与材质；输入 @ 可关联 @图1 / @图2…"
-                @submit="!isImageSubmitLocked && (form.prompt.trim() || inputImages.length) && createJob()"
+                @submit="!isImageSubmitLocked && canSubmitImage && createJob()"
                 @request-upload-image="onImageMentionRequestUpload"
                 @request-pick-gallery-image="onImageMentionRequestGallery"
                 @highlight-asset="pulseHighlightAsset"
               />
             </div>
 
+            <div
+              v-else
+              class="ka-field"
+              style="padding: 10px 12px; border-radius: 12px; background: var(--st-inset); border: 1px solid var(--st-border); gap: 5px"
+            >
+              <strong style="font-size: 12.5px; color: var(--st-text)">原生无损直超分 (task: upscale)</strong>
+              <small style="font-size: 11.5px; color: var(--st-text-3); line-height: 1.5">
+                上传 1 张待放大原图并选择下方 2K / 4K / 8K 目标清晰度，无需填写提示词即可零重绘无损直出高清大图。
+              </small>
+            </div>
+
             <div class="ka-field">
               <div class="ka-label">
-                <span>参考图片</span>
+                <span>{{ form.task === 'upscale' ? '待超分底图 (必选 1 张)' : '参考图片' }}</span>
                 <div class="ka-inline-actions">
                   <button
                     v-if="allImageAssets.length"
@@ -1044,7 +1114,7 @@
                     </button>
                   </div>
                 </div>
-                <button v-if="inputImages.length < MAX_INPUT_IMAGES" type="button" class="ka-ref-dash is-ordered" title="上传或拖入参考图" @click="imageFileInput?.click()">
+                <button v-if="inputImages.length < (form.task === 'upscale' ? 1 : MAX_INPUT_IMAGES)" type="button" class="ka-ref-dash is-ordered" title="上传或拖入参考图" @click="imageFileInput?.click()">
                   <Icon icon="lucide:plus" width="17" height="17" />
                 </button>
               </div>
@@ -1065,8 +1135,8 @@
                     class="ka-ref-tile ka-picker-tile"
                     style="width: 46px; height: 46px"
                     :title="`追加「${img.name}」为参考图`"
-                    @click="sendAssetToImage(img, { append: true, syncPrompt: false, keepPicker: true })"
-                    @keydown.enter.prevent="sendAssetToImage(img, { append: true, syncPrompt: false, keepPicker: true })"
+                    @click="sendAssetToImage(img, { append: form.task !== 'upscale', syncPrompt: false, keepPicker: form.task !== 'upscale' })"
+                    @keydown.enter.prevent="sendAssetToImage(img, { append: form.task !== 'upscale', syncPrompt: false, keepPicker: form.task !== 'upscale' })"
                   >
                     <img :src="img.url" alt="" />
                     <button
@@ -1084,6 +1154,60 @@
                   {{ refPickerScope === 'starred' ? '暂无星标图片，可在作品右上角点星标收藏常用参考' : '作品库暂无图片' }}
                 </div>
               </div>
+
+              <!-- Multimodal PDF / MP4 Video / YouTube Input for Banana 2 / 2.1 / 3 & Gemini 3.1 Image -->
+              <template v-if="supportsMultimodalDocVideoImageInput(form.model) && form.task !== 'upscale'">
+                <input ref="imageDocInput" type="file" accept="application/pdf,.pdf" hidden @change="onImageDocPick" />
+                <input ref="imageVideoInput" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden @change="onImageVideoPick" />
+                <div class="ka-chip-row" style="margin-top: 2px">
+                  <span v-if="imageDocFile" class="ka-pill ok" :title="imageDocFile.name">
+                    <Icon icon="lucide:file-text" width="12" height="12" />
+                    <span class="ka-truncate-140">{{ imageDocFile.name }}</span>
+                    <button type="button" class="ka-icon-btn ka-xs-icon" title="移除 PDF" @click="clearImageDocFile">
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </span>
+                  <button v-else type="button" class="ka-btn xs" title="上传 PDF 文档提取排版与内容生图" @click="imageDocInput?.click()">
+                    <Icon icon="lucide:file-text" width="12" height="12" />
+                    <span>+ PDF</span>
+                  </button>
+
+                  <span v-if="imageVideoFile" class="ka-pill ok" :title="imageVideoFile.name">
+                    <Icon icon="lucide:video" width="12" height="12" />
+                    <span class="ka-truncate-140">{{ imageVideoFile.name }}</span>
+                    <button type="button" class="ka-icon-btn ka-xs-icon" title="移除参考视频" @click="clearImageVideoFile">
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </span>
+                  <button v-else type="button" class="ka-btn xs" title="上传 MP4 视频理解分镜与角色生图" @click="imageVideoInput?.click()">
+                    <Icon icon="lucide:video" width="12" height="12" />
+                    <span>+ 视频</span>
+                  </button>
+
+                  <span v-if="form.youtube_url.trim() && !imageYoutubeOpen" class="ka-pill ok" :title="form.youtube_url">
+                    <Icon icon="lucide:youtube" width="12" height="12" />
+                    <span class="ka-truncate-140">YouTube 已关联</span>
+                    <button type="button" class="ka-icon-btn ka-xs-icon" title="移除 YouTube 链接" @click="form.youtube_url = ''">
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </span>
+                  <button v-else type="button" class="ka-btn xs" :class="{ active: imageYoutubeOpen }" title="关联 YouTube 视频直链作为视觉上下文" @click="imageYoutubeOpen = !imageYoutubeOpen">
+                    <Icon icon="lucide:link" width="12" height="12" />
+                    <span>+ YouTube</span>
+                  </button>
+                </div>
+                <div v-if="imageYoutubeOpen" class="ka-inline-input-row" style="margin-top: 2px">
+                  <input
+                    v-model="form.youtube_url"
+                    type="url"
+                    class="ka-input"
+                    style="height: 30px; font-size: 12px"
+                    placeholder="粘贴 https://www.youtube.com/watch?v=... 链接"
+                    @keydown.enter.prevent="imageYoutubeOpen = false"
+                  />
+                  <button type="button" class="ka-btn sm" style="height: 30px" @click="imageYoutubeOpen = false">确定</button>
+                </div>
+              </template>
             </div>
 
             <div class="ka-field">
@@ -1094,7 +1218,7 @@
                 variant="field"
                 :unconfigured="!hasAnyReadyKey"
                 :placeholder="!hasAnyReadyKey ? '请先配置密钥' : '选择图像模型'"
-                search-placeholder="搜索图像模型或分组…"
+                search-placeholder="搜索图像模型或输入自定义模型 ID…"
                 empty-text="当前密钥下暂无图像模型"
                 show-empty-action
                 empty-action-label="添加密钥"
@@ -1106,7 +1230,23 @@
               />
             </div>
 
-            <div class="ka-field">
+            <div v-if="isBanana3Family(form.model)" class="ka-field">
+              <div class="ka-label">
+                <span>创作模式</span>
+                <small v-if="form.task === 'decompose'" class="ka-label-hint">一次返回多层透明 PNG</small>
+              </div>
+              <SegmentedTabs
+                :model-value="form.task"
+                :options="banana3TaskTabOptions"
+                variant="capsule"
+                size="sm"
+                block
+                aria-label="Banana 3 创作模式"
+                @update:model-value="onSwitchBananaTask(String($event))"
+              />
+            </div>
+
+            <div v-if="form.task !== 'upscale'" class="ka-field">
               <div class="ka-label">
                 <span>画面比例</span>
                 <div class="ka-inline-actions">
@@ -1157,7 +1297,7 @@
             </div>
 
             <div class="ka-field">
-              <div class="ka-label"><span>清晰度规格</span></div>
+              <div class="ka-label"><span>{{ form.task === 'upscale' ? '目标超分清晰度' : '清晰度规格' }}</span></div>
               <SegmentedTabs
                 :model-value="activeImageResolution"
                 :options="imageResolutionTabOptions"
@@ -1169,7 +1309,20 @@
               />
             </div>
 
-            <div class="ka-field">
+            <div v-if="supportsTransparentBackground(form.model) && form.task !== 'upscale'" class="ka-field">
+              <div class="ka-label"><span>背景透明通道</span></div>
+              <SegmentedTabs
+                :model-value="form.background === 'transparent' ? 'transparent' : 'auto'"
+                :options="imageBackgroundTabOptions"
+                variant="capsule"
+                size="sm"
+                block
+                aria-label="背景透明通道"
+                @update:model-value="onSwitchImageBackground(String($event))"
+              />
+            </div>
+
+            <div v-if="form.task !== 'upscale'" class="ka-field">
               <div class="ka-label"><span>生成张数</span></div>
               <SegmentedTabs
                 v-model="form.count"
@@ -1181,7 +1334,7 @@
               />
             </div>
 
-            <!-- Collapsible Advanced Options (Format, Quality, Concurrency, Mask, Exact Size, GIF) -->
+            <!-- Collapsible Advanced Options (Format, Quality, Thinking, Grounding, Concurrency, Mask, Exact Size, GIF, Extra JSON) -->
             <div class="ka-adv-box">
               <button
                 type="button"
@@ -1222,7 +1375,45 @@
                   </div>
                 </div>
 
-                <div v-if="form.count > 1" class="ka-field">
+                <template v-if="supportsMultimodalDocVideoImageInput(form.model) && form.task !== 'upscale'">
+                  <div class="ka-field">
+                    <div class="ka-label"><span>构图思考档位</span></div>
+                    <SegmentedTabs
+                      v-model="form.thinking_level"
+                      :options="imageThinkingTabOptions"
+                      variant="capsule"
+                      size="sm"
+                      block
+                      aria-label="构图思考档位"
+                    />
+                  </div>
+
+                  <div class="ka-field">
+                    <div class="ka-label"><span>实时联网与搜图参考</span></div>
+                    <div class="ka-chip-row">
+                      <button
+                        type="button"
+                        class="ka-filter-pill"
+                        :class="{ active: Boolean(form.google_search) }"
+                        @click="form.google_search = !form.google_search"
+                      >
+                        <Icon icon="lucide:globe" width="12.5" height="12.5" />
+                        <span>Google 联网检索</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="ka-filter-pill"
+                        :class="{ active: Boolean(form.image_search) }"
+                        @click="form.image_search = !form.image_search"
+                      >
+                        <Icon icon="lucide:image" width="12.5" height="12.5" />
+                        <span>Google 搜图参考</span>
+                      </button>
+                    </div>
+                  </div>
+                </template>
+
+                <div v-if="form.count > 1 && form.task !== 'upscale'" class="ka-field">
                   <div class="ka-label">
                     <span>并发策略</span>
                     <small class="ka-label-hint">
@@ -1249,12 +1440,12 @@
                 </div>
 
                 <div
-                  v-if="isGptImageModel(form.model) && inputImages.length && !['gif', 'svg'].includes(form.output_format)"
+                  v-if="supportsImageMask(form.model) && inputImages.length && form.task !== 'upscale' && !['gif', 'svg'].includes(form.output_format)"
                   class="ka-field"
                 >
                   <div class="ka-label">
                     <span>蒙版局部重绘 (Mask)</span>
-                    <small class="ka-label-hint">透明区域为重绘区</small>
+                    <small class="ka-label-hint">透明区域或白色遮罩为重绘区</small>
                   </div>
                   <input ref="maskFileInput" type="file" accept="image/png,image/webp" hidden @change="onMaskFilePick" />
                   <div class="ka-ref-grid">
@@ -1264,7 +1455,7 @@
                         <Icon icon="lucide:x" width="10" height="10" />
                       </button>
                     </div>
-                    <button v-else type="button" class="ka-ref-dash" title="上传透明 PNG 蒙版图" @click="maskFileInput?.click()">
+                    <button v-else type="button" class="ka-ref-dash" title="上传蒙版图 (Mask)" @click="maskFileInput?.click()">
                       <Icon icon="lucide:plus" width="16" height="16" />
                     </button>
                   </div>
@@ -1293,6 +1484,19 @@
                     </div>
                   </div>
                 </div>
+
+                <div class="ka-field">
+                  <div class="ka-label">
+                    <span>自定义扩展参数 (Extra JSON)</span>
+                    <small class="ka-label-hint">原样合并透传上游</small>
+                  </div>
+                  <textarea
+                    v-model="form.extra_body"
+                    rows="2"
+                    class="ka-extra-json-textarea"
+                    placeholder='可选 JSON 对象，例如 {"seed": 42}'
+                  ></textarea>
+                </div>
               </div>
             </div>
             </div>
@@ -1301,7 +1505,7 @@
               <button
                 type="button"
                 class="ka-btn primary ka-submit-cta"
-                :disabled="isImageSubmitLocked || (!form.prompt.trim() && !inputImages.length)"
+                :disabled="isImageSubmitLocked || !canSubmitImage"
                 @click="createJob"
               >
                 <Icon v-if="isImageSubmitLocked" icon="lucide:loader-circle" class="spin" width="15" height="15" />
@@ -1311,7 +1515,9 @@
                       ? '正在提交任务…'
                       : isImageSubmitLocked
                         ? '内置密钥运行中（限 1 并发）'
-                        : '立即生成'
+                        : (form.task === 'upscale'
+                            ? (inputImages.length ? `开始 ${activeImageResolution || '4K'} 无损超分` : '请先上传 1 张待超分底图')
+                            : (form.task === 'decompose' ? '拆解透明图层' : '立即生成'))
                   }}
                 </span>
               </button>
@@ -1710,11 +1916,11 @@
           v-else-if="activeView === 'video'"
           key="video"
           class="ka-workbench"
-          :class="`is-mobile-${mobileStudioPane}`"
+          :class="`is-mobile-${mobileVideoPane}`"
         >
           <div class="ka-mobile-studio-switch">
             <SegmentedTabs
-              v-model="mobileStudioPane"
+              v-model="mobileVideoPane"
               :options="mobileVideoPaneOptions"
               variant="capsule"
               size="sm"
@@ -1746,9 +1952,9 @@
                 :audio-count="totalVideoRefAudios"
                 :can-upload-image="!isSeedanceEditOrExtend && totalVideoRefImages < maxVideoRefImages && totalVideoAllRefs < maxTotalVideoRefs"
                 :can-pick-gallery-image="!isSeedanceEditOrExtend && totalVideoRefImages < maxVideoRefImages && totalVideoAllRefs < maxTotalVideoRefs && allImageAssets.length > 0"
-                :can-upload-video="(isSeedanceEditOrExtend && totalVideoRefVideos < 1) || (!isSeedanceEditOrExtend && Boolean(currentVideoSpec.supports_reference_videos) && !videoLastFramePreview && totalVideoRefVideos < maxVideoRefVideos && totalVideoAllRefs < maxTotalVideoRefs)"
-                :can-pick-gallery-video="allVideoAssets.length > 0 && ((isSeedanceEditOrExtend && totalVideoRefVideos < 1) || (!isSeedanceEditOrExtend && Boolean(currentVideoSpec.supports_reference_videos) && !videoLastFramePreview && totalVideoRefVideos < maxVideoRefVideos && totalVideoAllRefs < maxTotalVideoRefs))"
-                :can-upload-audio="!isSeedanceEditOrExtend && Boolean(currentVideoSpec.supports_reference_audios) && !videoLastFramePreview && totalVideoRefAudios < maxVideoRefAudios && totalVideoAllRefs < maxTotalVideoRefs"
+                :can-upload-video="(isSeedanceEditOrExtend && totalVideoRefVideos < 1) || (!isSeedanceEditOrExtend && Boolean(currentVideoSpec.supports_reference_videos) && (Boolean(currentVideoSpec.allow_frames_with_references) || !videoLastFramePreview) && totalVideoRefVideos < maxVideoRefVideos && totalVideoAllRefs < maxTotalVideoRefs)"
+                :can-pick-gallery-video="allVideoAssets.length > 0 && ((isSeedanceEditOrExtend && totalVideoRefVideos < 1) || (!isSeedanceEditOrExtend && Boolean(currentVideoSpec.supports_reference_videos) && (Boolean(currentVideoSpec.allow_frames_with_references) || !videoLastFramePreview) && totalVideoRefVideos < maxVideoRefVideos && totalVideoAllRefs < maxTotalVideoRefs))"
+                :can-upload-audio="!isSeedanceEditOrExtend && Boolean(currentVideoSpec.supports_reference_audios) && (Boolean(currentVideoSpec.allow_frames_with_references) || !videoLastFramePreview) && totalVideoRefAudios < maxVideoRefAudios && totalVideoAllRefs < maxTotalVideoRefs"
                 :syntax-mode="videoForm.model.toLowerCase() === 'minimax-h3' ? 'minimax' : 'at'"
                 :placeholder="isVideoEditOrExtend
                   ? (videoForm.task_mode === 'extend' ? `描述从原视频结尾自然顺延的动作、镜头走向与氛围；输入 @ 关联 ${formatVideoClipTag(1)}… (Cmd/Ctrl + Enter 生成)` : `描述对原视频画面的改写编辑要求；输入 @ 关联 ${formatVideoClipTag(1)}…`)
@@ -2050,7 +2256,7 @@
                   </div>
                 </div>
 
-                <div v-if="currentVideoSpec.supports_last_frame && !totalVideoRefVideos && !totalVideoRefAudios" class="ka-field" style="flex: 0 0 60px; min-width: 0">
+                <div v-if="currentVideoSpec.supports_last_frame && (currentVideoSpec.allow_frames_with_references || (!totalVideoRefVideos && !totalVideoRefAudios))" class="ka-field" style="flex: 0 0 60px; min-width: 0">
                   <div class="ka-label">
                     <span style="white-space: nowrap">尾帧</span>
                   </div>
@@ -2136,9 +2342,9 @@
                 <button type="button" class="ka-btn sm" style="height: 30px; flex-shrink: 0" @click="addVideoRefImageUrl">添加</button>
               </div>
 
-              <!-- Compact Multimodal Add Pills when Reference Video / Audio are Empty -->
+              <!-- Compact Multimodal Add Pills when Reference Video / Audio / Driving Audio are Empty -->
               <div
-                v-if="!videoLastFramePreview && ((currentVideoSpec.supports_reference_videos && !videoRefPanelOpen && totalVideoRefVideos === 0) || (currentVideoSpec.supports_reference_audios && !videoAudioPanelOpen && totalVideoRefAudios === 0))"
+                v-if="(currentVideoSpec.allow_frames_with_references || !videoLastFramePreview) && ((currentVideoSpec.supports_reference_videos && !videoRefPanelOpen && totalVideoRefVideos === 0) || (currentVideoSpec.supports_reference_audios && !videoAudioPanelOpen && totalVideoRefAudios === 0) || (currentVideoSpec.supports_driving_audio && !videoDrivingAudioFile && !videoForm.driving_audio_url.trim()))"
                 class="ka-chip-row"
               >
                 <button
@@ -2159,10 +2365,55 @@
                   <Icon icon="lucide:music" width="13" height="13" />
                   <span>+ 参考音频</span>
                 </button>
+                <button
+                  v-if="currentVideoSpec.supports_driving_audio && !videoDrivingAudioFile && !videoForm.driving_audio_url.trim()"
+                  type="button"
+                  class="ka-btn sm"
+                  title="上传对口型驱动音频 (driving_audio)"
+                  @click="videoDrivingAudioInput?.click()"
+                >
+                  <Icon icon="lucide:mic" width="13" height="13" />
+                  <span>+ 对口型驱动音频</span>
+                </button>
+              </div>
+              <input
+                ref="videoDrivingAudioInput"
+                type="file"
+                accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/flac,.mp3,.wav,.m4a,.aac,.ogg,.flac"
+                hidden
+                @change="onVideoDrivingAudioPick"
+              />
+              <div v-if="currentVideoSpec.supports_driving_audio && (videoDrivingAudioFile || videoForm.driving_audio_url.trim() || videoDrivingAudioOpen)" class="ka-field">
+                <div class="ka-label">
+                  <span>对口型驱动音频 (driving_audio)</span>
+                  <div class="ka-inline-actions">
+                    <button type="button" class="ka-link" @click="videoDrivingAudioOpen = !videoDrivingAudioOpen">音频链接</button>
+                    <button type="button" class="ka-link" @click="clearVideoDrivingAudio">清除</button>
+                  </div>
+                </div>
+                <div v-if="videoDrivingAudioFile" class="ka-chip-row">
+                  <span class="ka-pill ok">
+                    <Icon icon="lucide:mic" width="12" height="12" />
+                    <span class="ka-truncate-140">{{ videoDrivingAudioFile.name }}</span>
+                    <button type="button" class="ka-icon-btn ka-xs-icon" @click="clearVideoDrivingAudio">
+                      <Icon icon="lucide:x" width="10" height="10" />
+                    </button>
+                  </span>
+                </div>
+                <div v-if="videoDrivingAudioOpen || videoForm.driving_audio_url.trim()" class="ka-inline-input-row">
+                  <input
+                    v-model="videoForm.driving_audio_url"
+                    type="url"
+                    class="ka-input"
+                    style="height: 30px; font-size: 12px"
+                    placeholder="粘贴 https://...mp3/.wav 对口型驱动音频链接"
+                    @keydown.enter.prevent="videoDrivingAudioOpen = false"
+                  />
+                </div>
               </div>
 
               <!-- Reference Videos (Expanded on demand or when populated) -->
-              <div v-if="currentVideoSpec.supports_reference_videos && !videoLastFramePreview && (videoRefPanelOpen || totalVideoRefVideos > 0)" class="ka-field">
+              <div v-if="currentVideoSpec.supports_reference_videos && (currentVideoSpec.allow_frames_with_references || !videoLastFramePreview) && (videoRefPanelOpen || totalVideoRefVideos > 0)" class="ka-field">
                 <div class="ka-label">
                   <span>{{ totalVideoRefVideos > 0 ? `参考视频 (${totalVideoRefVideos}/${maxVideoRefVideos})` : `参考视频 (最多 ${maxVideoRefVideos} 段)` }}</span>
                   <div class="ka-inline-actions">
@@ -2293,7 +2544,7 @@
               </div>
 
               <!-- Reference Audios (Expanded on demand or when populated) -->
-              <div v-if="currentVideoSpec.supports_reference_audios && !videoLastFramePreview && (videoAudioPanelOpen || totalVideoRefAudios > 0)" class="ka-field">
+              <div v-if="currentVideoSpec.supports_reference_audios && (currentVideoSpec.allow_frames_with_references || !videoLastFramePreview) && (videoAudioPanelOpen || totalVideoRefAudios > 0)" class="ka-field">
                 <div class="ka-label">
                   <span>{{ totalVideoRefAudios > 0 ? `参考音频 (${totalVideoRefAudios}/${maxVideoRefAudios})` : `参考音频 (最多 ${maxVideoRefAudios} 段)` }}</span>
                   <div class="ka-inline-actions">
@@ -2391,7 +2642,8 @@
               <div class="ka-field">
                 <div class="ka-label">
                   <span>{{ videoForm.task_mode === 'extend' ? '续拍新增时长' : '镜头时长' }}</span>
-                  <label class="ka-unit-capsule" :title="`${currentVideoSpec.min_seconds}-${currentVideoSpec.max_seconds} 秒`">
+                  <small v-if="Number(videoForm.seconds) === -1 && currentVideoSpec.supports_auto_seconds" class="ka-label-hint">模型智能判定时长</small>
+                  <label v-else class="ka-unit-capsule" :title="`${currentVideoSpec.min_seconds}-${currentVideoSpec.max_seconds} 秒`">
                     <input
                       v-model.number="videoForm.seconds"
                       type="number"
@@ -2403,13 +2655,13 @@
                   </label>
                 </div>
                 <SegmentedTabs
-                  :model-value="availableVideoSeconds.includes(Number(videoForm.seconds)) ? Number(videoForm.seconds) : 0"
+                  :model-value="(Number(videoForm.seconds) === -1 && currentVideoSpec.supports_auto_seconds) ? -1 : (availableVideoSeconds.includes(Number(videoForm.seconds)) ? Number(videoForm.seconds) : 0)"
                   :options="videoSecondsTabOptions"
                   variant="capsule"
                   size="sm"
                   block
                   aria-label="镜头时长"
-                  @update:model-value="Number($event) > 0 && (videoForm.seconds = Number($event))"
+                  @update:model-value="(Number($event) === -1 || Number($event) > 0) && (videoForm.seconds = Number($event))"
                 />
               </div>
 
@@ -2495,6 +2747,19 @@
                       </button>
                     </div>
                   </div>
+
+                  <div class="ka-field">
+                    <div class="ka-label">
+                      <span>自定义扩展参数 (Extra JSON)</span>
+                      <small class="ka-label-hint">原样合并透传上游</small>
+                    </div>
+                    <textarea
+                      v-model="videoForm.extra_body"
+                      rows="2"
+                      class="ka-extra-json-textarea"
+                      placeholder='可选 JSON 对象，例如 {"prompt_optimizer": true}'
+                    ></textarea>
+                  </div>
                 </div>
               </div>
             </template>
@@ -2532,7 +2797,7 @@
                   {{ videoJob ? deriveSmartJobTitle(videoJob.prompt, videoJob.name, 'video') : '视频放映舞台' }}
                 </strong>
                 <span v-if="videoJob" class="ka-pill">{{ videoJob.model }}</span>
-                <span class="ka-pill">{{ videoJob ? `${videoJob.resolution || videoForm.resolution} / ${videoJob.aspect_ratio || videoForm.aspect_ratio} / ${videoJob.seconds || videoForm.seconds}s` : `${videoForm.resolution} / ${videoForm.aspect_ratio} / ${videoForm.seconds}s` }}</span>
+                <span class="ka-pill">{{ videoJob ? `${videoJob.resolution || videoForm.resolution} / ${videoJob.aspect_ratio || videoForm.aspect_ratio} / ${Number(videoJob.seconds || videoForm.seconds) === -1 ? '自动时长' : `${videoJob.seconds || videoForm.seconds}s`}` : `${videoForm.resolution} / ${videoForm.aspect_ratio} / ${Number(videoForm.seconds) === -1 ? '自动时长' : `${videoForm.seconds}s`}` }}</span>
                 <span v-if="videoJob?.status === 'completed'" class="ka-pill ok">已完成</span>
               </div>
 
@@ -2739,7 +3004,7 @@
           </div>
         </section>
 
-        <!-- ---------- PAGE 4: 提示词集 (Encrypted Server Vault + Chat Skill Billing) ---------- -->
+        <!-- ---------- PAGE 4: 提示词集 (Open-Source Curated Prompt Library) ---------- -->
         <section v-else-if="activeView === 'prompts'" key="prompts" class="ka-hub-page">
           <div class="ka-hub-inner">
             <div class="ka-search-row is-prompt-toolbar">
@@ -2799,7 +3064,7 @@
                     />
                   </template>
                   <div v-else style="padding: 16px; font-size: 12px; color: var(--st-text-2); line-height: 1.55">
-                    {{ (item.prompt || item.prompt_teaser || '云端加密提示词，点击调用密钥解锁同款…').slice(0, 120) }}
+                    {{ (item.prompt || item.prompt_teaser || '精选开源创作提示词').slice(0, 120) }}
                   </div>
                   <div class="ka-prompt-card-foot">
                     <strong class="ka-prompt-card-title">{{ item.title }}</strong>
@@ -3038,6 +3303,8 @@
       @apply-prompt-card="applyPromptFromViewer"
       @video-action="selectedImage && sendVideoAssetToWorkbench(selectedImage, $event)"
       @reuse-video-prompt="selectedImage && (reuseVideoAssetPrompt(selectedImage), closeImageViewer(), void switchView('video'))"
+      @toggle-star="selectedImage && toggleStarAsset(selectedImage)"
+      @upscale-video="selectedImage && sendVideoAssetToUpscale(selectedImage)"
       @download="selectedImage && downloadMediaFile(selectedImage.url, selectedImage.name)"
       @delete="selectedImage && runGalleryAction('delete', selectedImage.id)"
     />
@@ -3086,15 +3353,24 @@ import UpdateModal from './components/UpdateModal.vue'
 import {
   getCatalogModel,
   imageModelProtocol,
+  isBanana3Family,
   isExactImageModel,
   isGptImage26Model,
-  isGptImageModel,
   isNanoBananaModel,
   modelQualityOptions,
+  modelRatioOptions,
+  modelResolutionOptions,
   normalizeNanoBananaSize,
+  supportsImageMask,
+  supportsMultimodalDocVideoImageInput,
+  supportsSvgOutput,
+  supportsTransparentBackground,
   updateDynamicModelCatalog,
   videoModelSpec,
   type CatalogModelEntry,
+  type ConnectionChatProtocol,
+  type ConnectionImageProtocol,
+  type ConnectionVideoProtocol,
 } from './imageModels'
 import {
   IMAGE_RATIOS,
@@ -3199,7 +3475,9 @@ type ConnectionProfile = {
   chat_models?: string[]
   all_models?: string[]
   detected_groups?: string[]
-  m2a_protocol?: boolean
+  image_protocol?: ConnectionImageProtocol
+  chat_protocol?: ConnectionChatProtocol
+  video_protocol?: ConnectionVideoProtocol
   key_configured: boolean
   key_source: 'environment' | 'secure_storage' | 'session' | 'browser' | 'none'
   key_hint: string
@@ -3263,11 +3541,14 @@ const agentScrollEl = ref<HTMLElement | null>(null)
 const agentInputEl = ref<HTMLTextAreaElement | null>(null)
 const agentFileInput = ref<HTMLInputElement | null>(null)
 const imageFileInput = ref<HTMLInputElement | null>(null)
+const imageDocInput = ref<HTMLInputElement | null>(null)
+const imageVideoInput = ref<HTMLInputElement | null>(null)
 const maskFileInput = ref<HTMLInputElement | null>(null)
 const videoFileInput = ref<HTMLInputElement | null>(null)
 const videoLastFrameInput = ref<HTMLInputElement | null>(null)
 const videoRefVideoInput = ref<HTMLInputElement | null>(null)
 const videoRefAudioInput = ref<HTMLInputElement | null>(null)
+const videoDrivingAudioInput = ref<HTMLInputElement | null>(null)
 const imageMentionEl = ref<InstanceType<typeof PromptMentionPopover> | null>(null)
 const videoMentionEl = ref<InstanceType<typeof PromptMentionPopover> | null>(null)
 const pendingImageMentionOffset = ref<number | null>(null)
@@ -3310,7 +3591,8 @@ const agentInspectorOpen = ref<boolean>(false)
 const agentInspectorIndex = ref<number>(0)
 const rerunningInspectorJob = ref<boolean>(false)
 const thinkExpandedMap = reactive<Record<string, boolean>>({})
-const mobileStudioPane = ref<'controls' | 'stage'>('controls')
+const mobileImagePane = ref<'controls' | 'stage'>('controls')
+const mobileVideoPane = ref<'controls' | 'stage'>('controls')
 
 const headerNavOptions: TabOption<WorkspaceView>[] = [
   { value: 'agent', label: 'Agent', icon: 'lucide:sparkles' },
@@ -3339,13 +3621,39 @@ const mobileHeaderTitle = computed(() => {
 })
 
 const primaryImageRatios: Exclude<ImageRatio, 'auto'>[] = ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9']
-const extendedImageRatios: Exclude<ImageRatio, 'auto'>[] = ['3:2', '2:3', '5:4', '4:5', '3:1', '1:3']
+const extendedImageRatios = computed<Exclude<ImageRatio, 'auto'>[]>(() => (
+  modelRatioOptions(form.model).filter(
+    (r): r is Exclude<ImageRatio, 'auto'> => r !== 'auto' && !primaryImageRatios.includes(r as Exclude<ImageRatio, 'auto'>),
+  )
+))
 const moreImageRatiosOpen = ref<boolean>(false)
 
-const imageResolutionTabOptions: TabOption<ImageResolution>[] = IMAGE_RESOLUTIONS.map((res) => ({
-  value: res,
-  label: res === 'auto' ? '自动' : res,
-}))
+const banana3TaskTabOptions: TabOption<string>[] = [
+  { value: '', label: '常规生图' },
+  { value: 'upscale', label: '无损直超分' },
+  { value: 'decompose', label: '多图层拆解' },
+]
+const imageBackgroundTabOptions: TabOption<string>[] = [
+  { value: 'auto', label: '默认背景' },
+  { value: 'transparent', label: '透明底 PNG' },
+]
+const imageThinkingTabOptions: TabOption<string>[] = [
+  { value: 'auto', label: '自动' },
+  { value: 'minimal', label: '极速' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '深度' },
+]
+
+const imageResolutionTabOptions = computed<TabOption<ImageResolution>[]>(() => {
+  const allowed = form.task === 'upscale'
+    ? (['2K', '4K', '8K'] as ImageResolution[])
+    : modelResolutionOptions(form.model)
+  return allowed.map((res) => ({
+    value: res,
+    label: res === 'auto' ? '自动' : res,
+  }))
+})
 const outputFormatOptions = computed<SelectOption[]>(() => {
   const base: SelectOption[] = [
     { value: 'auto', label: '自动' },
@@ -3354,10 +3662,10 @@ const outputFormatOptions = computed<SelectOption[]>(() => {
     { value: 'webp', label: 'WebP' },
   ]
   if (isGptImage26Model(form.model)) {
-    base.push({ value: 'gif', label: 'GIF 动图', badge: '2.6' })
-    if (!inputImages.value.length) {
-      base.push({ value: 'svg', label: 'SVG 矢量', badge: '2.6' })
-    }
+    base.push({ value: 'gif', label: 'GIF 动图', badge: 'GIF' })
+  }
+  if (supportsSvgOutput(form.model) && !inputImages.value.length) {
+    base.push({ value: 'svg', label: 'SVG 矢量', badge: 'SVG' })
   }
   return base
 })
@@ -3449,6 +3757,13 @@ const form = reactive<any>({
   prompt: '',
   connection_id: '',
   model: '',
+  task: '',
+  background: 'auto',
+  thinking_level: 'auto',
+  google_search: false,
+  image_search: false,
+  youtube_url: '',
+  extra_body: '',
   size: '1024x1024',
   aspect_ratio: '1:1',
   image_size: '1K',
@@ -3463,6 +3778,9 @@ const form = reactive<any>({
   concurrency: 1,
 })
 const inputImages = ref<ReferenceImage[]>([])
+const imageDocFile = ref<File | null>(null)
+const imageVideoFile = ref<File | null>(null)
+const imageYoutubeOpen = ref(false)
 const maskFile = ref<File | null>(null)
 const maskPreviewUrl = ref('')
 const submitting = ref(false)
@@ -3514,6 +3832,8 @@ const videoForm = reactive({
   mute_voice: false,
   style: 1,
   seed: '',
+  driving_audio_url: '',
+  extra_body: '',
   filename: 'video',
   reference_url: '',
 })
@@ -3523,6 +3843,8 @@ const videoClipQueue = ref<OrderedVideoClipRef[]>([])
 const videoVideoUrlDraft = ref('')
 const videoAudioQueue = ref<OrderedVideoAudioRef[]>([])
 const videoAudioUrlDraft = ref('')
+const videoDrivingAudioFile = ref<File | null>(null)
+const videoDrivingAudioOpen = ref(false)
 const videoLastFrameFile = ref<File | null>(null)
 const videoLastFramePreview = ref('')
 const videoJob = ref<Job | null>(null)
@@ -3565,15 +3887,17 @@ const settingsStatus = reactive<any>({
   active_connection: null,
   connections: [],
   keyring: { image_models: [], video_models: [], chat_models: [], model_owners: {} },
-  base_url: 'https://api.klong.lat',
+  base_url: '',
 })
 const editingConnectionId = ref('')
 const connectionForm = reactive({
   name: '',
-  base_url: 'https://api.klong.lat',
+  base_url: '',
   api_key: '',
-  default_model: 'gpt-image-2',
-  m2a_protocol: false,
+  default_model: 'gpt-image-1',
+  image_protocol: 'auto' as ConnectionImageProtocol,
+  chat_protocol: 'auto' as ConnectionChatProtocol,
+  video_protocol: 'auto' as ConnectionVideoProtocol,
 })
 const testedModels = ref<string[]>([])
 const testedVideoModels = ref<string[]>([])
@@ -3664,22 +3988,22 @@ const imageAdvancedSummary = computed(() => {
   const tags: string[] = []
   if (form.output_format && form.output_format !== 'auto') tags.push(String(form.output_format).toUpperCase())
   if (form.quality && form.quality !== 'auto') tags.push(String(form.quality))
+  if (form.thinking_level && form.thinking_level !== 'auto') tags.push(`思考:${form.thinking_level}`)
+  if (form.google_search) tags.push('联网')
+  if (form.image_search) tags.push('搜图')
   if (maskPreviewUrl.value) tags.push('Mask')
+  if (String(form.extra_body || '').trim()) tags.push('JSON')
   return tags.join(' / ')
 })
 
-const hasVideoAdvancedControls = computed(() => (
-  Boolean(currentVideoSpec.value.supports_audio_toggle)
-  || Boolean(currentVideoSpec.value.supports_mute_voice)
-  || videoForm.model.toLowerCase() === 'minimax-h3'
-  || Boolean(currentVideoSpec.value.supports_seed)
-))
+const hasVideoAdvancedControls = computed(() => !isVideoUpscaleMode.value)
 
 const videoAdvancedSummary = computed(() => {
   const tags: string[] = []
   if (currentVideoSpec.value.supports_audio_toggle && !videoForm.generate_audio) tags.push('静音')
   if (currentVideoSpec.value.supports_mute_voice && videoForm.mute_voice) tags.push('禁人声')
   if (videoForm.seed !== '') tags.push(`Seed ${videoForm.seed}`)
+  if (String(videoForm.extra_body || '').trim()) tags.push('JSON')
   return tags.join(' / ')
 })
 
@@ -4062,6 +4386,17 @@ function focusRunningVideoJob(target: Job) {
   videoElapsed.value = Math.max(0, Math.round((Date.now() - videoStartedAt.value) / 1000))
 }
 
+const canSubmitImage = computed<boolean>(() => {
+  if (form.task === 'upscale') return inputImages.value.length >= 1
+  return Boolean(
+    form.prompt.trim()
+    || inputImages.value.length
+    || imageDocFile.value
+    || imageVideoFile.value
+    || String(form.youtube_url || '').trim(),
+  )
+})
+
 const canSubmitVideo = computed(() => {
   if (isVideoUpscaleMode.value) {
     return totalVideoRefVideos.value === 1
@@ -4101,9 +4436,13 @@ const videoResolutionTabOptions = computed<TabOption<string>[]>(() => {
     }))
 })
 
-const videoSecondsTabOptions = computed<TabOption<number>[]>(() => (
-  availableVideoSeconds.value.map((sec) => ({ value: sec, label: `${sec}s` }))
-))
+const videoSecondsTabOptions = computed<TabOption<number>[]>(() => {
+  const base = availableVideoSeconds.value.map((sec) => ({ value: sec, label: `${sec}s` }))
+  if (currentVideoSpec.value.supports_auto_seconds) {
+    return [{ value: -1, label: '自动' }, ...base]
+  }
+  return base
+})
 
 const supportedQualities = computed(() => modelQualityOptions(form.model))
 const qualitySelectOptions = computed<SelectOption[]>(() => (
@@ -4813,7 +5152,7 @@ const activeImageRatio = computed(() => {
   return imageSizePreset(form.size || 'auto').ratio
 })
 const showExtendedImageRatios = computed(() => (
-  moreImageRatiosOpen.value || extendedImageRatios.includes(activeImageRatio.value as Exclude<ImageRatio, 'auto'>)
+  moreImageRatiosOpen.value || extendedImageRatios.value.includes(activeImageRatio.value as Exclude<ImageRatio, 'auto'>)
 ))
 const activeImageResolution = computed(() => {
   if (form.image_size && IMAGE_RESOLUTIONS.includes(form.image_size)) return form.image_size
@@ -5016,8 +5355,8 @@ const EFFORT_META: Record<string, { label: string; compact: string; short: strin
 
 const agentComposerPlaceholder = computed(() => (
   windowWidth.value <= 820
-    ? '描述画面创意或直接提问…'
-    : '输入 / 呼出快捷创作指令，粘贴或拖入图片识图，或直接描述画面与镜头意图…'
+    ? '描述画面创意，或上传图片/视频提问…'
+    : '输入 / 呼出快捷指令，粘贴或上传图片/视频（识图识视频），或直接描述画面与镜头意图…'
 ))
 
 const reasoningEffortSelectOptions = computed<SelectOption[]>(() => {
@@ -5501,16 +5840,17 @@ function openInspectorInWorkbench(entry: InspectorEntry) {
   const jid = String(entry.jobRef?.id || entry.toolOutput?.job_id || '')
   const liveJob = jid ? agentJobsById[jid] : null
   const refs = resolveEntryReferenceAssets(liveJob, entry.jobRef, entry.toolArgs, entry.toolOutput)
-  mobileStudioPane.value = 'controls'
   if (entry.toolName === 'generate_video') {
+    mobileVideoPane.value = 'controls'
     videoForm.prompt = promptText
     void hydrateWorkbenchReferencesFromAgent('video', refs)
     void switchView('video')
   } else {
+    mobileImagePane.value = 'controls'
     form.prompt = promptText
     const rawRatio = String(liveJob?.aspect_ratio || entry.jobRef?.aspect_ratio || entry.toolArgs?.aspect_ratio || '')
     if (IMAGE_RATIOS.includes(rawRatio as ImageRatio)) {
-      form.aspectRatio = rawRatio as ImageRatio
+      applyQuickRatio(rawRatio as ImageRatio)
     }
     void hydrateWorkbenchReferencesFromAgent('image', refs)
     void switchView('create')
@@ -5566,36 +5906,61 @@ async function resumeFailedAgentVideoJob(jref: Record<string, any>, failedJob: R
   const oldJobId = String(failedJob?.id || jref?.id || '')
   const resumeTaskId = String(failedJob?.remote_task_id || '').trim()
   const promptText = String(failedJob?.prompt || jref?.prompt || '').trim()
-  if (!oldJobId || !resumeTaskId || !promptText || rerunningInspectorJob.value) return
+  const isVideo = failedJob?.media_type === 'video' || jref?.media_type === 'video'
+  if (!oldJobId || !resumeTaskId || (!promptText && isVideo) || rerunningInspectorJob.value) return
   try {
     rerunningInspectorJob.value = true
-    const targetModel = String(failedJob?.model || jref?.model || videoForm.model || allVideoModels.value[0] || 'seedance2.5')
-    const spec = videoModelSpec(targetModel)
-    const rawRatio = String(failedJob?.aspect_ratio || '')
-    const ratio = spec.ratios.includes(rawRatio) ? rawRatio : (spec.ratios[0] || '16:9')
-    const rawRes = String(failedJob?.resolution || '')
-    const res = spec.resolutions.includes(rawRes) ? rawRes : (spec.resolutions.includes('720p') ? '720p' : spec.resolutions[0])
-    const sec = Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(failedJob?.seconds || spec.default_seconds)))
-    const created: Job = await api('/api/jobs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        media_type: 'video',
-        model: targetModel,
-        prompt: promptText,
-        aspect_ratio: ratio,
-        resolution: res,
-        seconds: sec,
-        resume_task_id: resumeTaskId,
-        filename: 'agent-video',
-        ...(activeAgentSession.value?.id ? { session_id: activeAgentSession.value.id, replace_job_id: oldJobId } : {}),
-      }),
-    })
+    let created: Job
+    if (isVideo) {
+      const targetModel = String(failedJob?.model || jref?.model || videoForm.model || allVideoModels.value[0] || 'seedance2.5')
+      const spec = videoModelSpec(targetModel)
+      const rawRatio = String(failedJob?.aspect_ratio || '')
+      const ratio = spec.ratios.includes(rawRatio) ? rawRatio : (spec.ratios[0] || '16:9')
+      const rawRes = String(failedJob?.resolution || '')
+      const res = spec.resolutions.includes(rawRes) ? rawRes : (spec.resolutions.includes('720p') ? '720p' : spec.resolutions[0])
+      const sec = Number(failedJob?.seconds) === -1 && spec.supports_auto_seconds
+        ? -1
+        : Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(failedJob?.seconds || spec.default_seconds)))
+      created = await api('/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          media_type: 'video',
+          ...(failedJob?.connection_id ? { connection_id: failedJob.connection_id } : {}),
+          model: targetModel,
+          prompt: promptText,
+          aspect_ratio: ratio,
+          resolution: res,
+          seconds: sec,
+          resume_task_id: resumeTaskId,
+          filename: 'agent-video',
+          ...(activeAgentSession.value?.id ? { session_id: activeAgentSession.value.id, replace_job_id: oldJobId } : {}),
+        }),
+      })
+    } else {
+      const targetModel = String(failedJob?.model || jref?.model || form.model || allModels.value[0] || 'gpt-image-1')
+      created = await api('/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          media_type: 'image',
+          ...(failedJob?.connection_id ? { connection_id: failedJob.connection_id } : {}),
+          model: targetModel,
+          prompt: promptText,
+          aspect_ratio: failedJob?.aspect_ratio || '1:1',
+          image_size: failedJob?.image_size || '1K',
+          size: failedJob?.size || '1024x1024',
+          resume_task_id: resumeTaskId,
+          filename: 'agent-image',
+          ...(activeAgentSession.value?.id ? { session_id: activeAgentSession.value.id, replace_job_id: oldJobId } : {}),
+        }),
+      })
+    }
     agentJobsById[created.id] = created
     syncReplacedSessionJobInMemory(oldJobId, created)
     upsertJobHistory(created)
     startPollingJob(created.id)
-    showToast('success', '已连接云端任务续取成片（免重复扣费）')
+    showToast('success', '已连接异步任务续取结果（免重复扣费）')
   } catch (error: any) {
     showToast('error', error.message)
   } finally {
@@ -5683,8 +6048,12 @@ async function rerunInspectorEntry(entry: InspectorEntry) {
         || entry.toolArgs?.model
         || form.model
         || allModels.value[0]
-        || 'gpt-image-2',
+        || 'gpt-image-1',
       )
+      const resumeImgTaskId = prevJob?.status === 'failed' && prevJob?.remote_task_id && prevJob?.model === targetModel
+        ? String(prevJob.remote_task_id).trim()
+        : ''
+      resumed = Boolean(resumeImgTaskId)
       const targetConnId = String(
         prevJob?.connection_id
         || entry.toolOutput?.connection_id
@@ -5719,7 +6088,7 @@ async function rerunInspectorEntry(entry: InspectorEntry) {
         || entry.toolArgs?.resolution
         || '1K',
       ).toUpperCase()
-      const targetTier: ImageResolution = (['1K', '2K', '4K'].includes(rawTier) ? rawTier : '1K') as ImageResolution
+      const targetTier: ImageResolution = (['512', '1K', '2K', '3K', '4K', '8K'].includes(rawTier) ? rawTier : '1K') as ImageResolution
       const computedSize = String(prevJob?.size || imageSizeFor(targetRatio, targetTier).value || '1024x1024')
       const outFmt = String(
         prevJob?.output_format
@@ -5741,8 +6110,9 @@ async function rerunInspectorEntry(entry: InspectorEntry) {
           image_size: targetTier,
           size: computedSize,
           ...(outFmt && outFmt !== 'auto' ? { output_format: outFmt } : {}),
-          ...(refAssetIds.length ? { reference_asset_ids: refAssetIds } : {}),
-          ...(refImageUrls.length ? { reference_images: refImageUrls } : {}),
+          ...(!resumeImgTaskId && refAssetIds.length ? { reference_asset_ids: refAssetIds } : {}),
+          ...(!resumeImgTaskId && refImageUrls.length ? { reference_images: refImageUrls } : {}),
+          ...(resumeImgTaskId ? { resume_task_id: resumeImgTaskId } : {}),
           count: Math.max(1, Number(prevJob?.count || entry.toolArgs?.count || 1)),
           concurrency: 1,
           filename: 'agent-image',
@@ -5998,8 +6368,7 @@ function syncSelectedModels() {
       form.connection_id = exactHit.groupId || form.connection_id
       form.model = exactHit.label
     } else {
-      const preferredOrder = ['gpt-image-2.6', 'gpt-image-2.5', 'gpt-image-2', 'seedream-5.5', 'nano-banana-pro']
-      const picked = preferredOrder.map((m) => imgOpts.find((o) => o.label === m)).find(Boolean) || imgOpts[0]
+      const picked = imgOpts[0]
       form.connection_id = picked.groupId || ''
       form.model = picked.label
       normalizeModel()
@@ -6018,8 +6387,8 @@ function syncSelectedModels() {
       videoForm.connection_id = exactVid.groupId || videoForm.connection_id
       videoForm.model = exactVid.label
     } else {
-      const preferredVidOrder = ['seedance2.6-flash', 'seedance2.6', 'seedance2.5', 'kling-4.5', 'pixverse-v7', 'gemini-omni-1.2-flash', 'muse-video', 'happywan', 'wan-3.0']
-      const pickedVid = preferredVidOrder.map((m) => vidOpts.find((o) => o.label === m)).find(Boolean) || vidOpts[0]
+      const nonUpscale = vidOpts.find((o) => videoModelSpec(o.label).modes[0] !== 'upscale')
+      const pickedVid = nonUpscale || vidOpts[0]
       videoForm.connection_id = pickedVid.groupId || ''
       videoForm.model = pickedVid.label
       normalizeVideoModel()
@@ -6039,8 +6408,7 @@ function syncSelectedModels() {
       agentModel.value = exactChat.label
     } else {
       const toolCapable = chatOpts.filter((o) => o.label.toLowerCase() !== 'gpt-6' && !String(getCatalogModel(o.label)?.description || '').includes('不支持工具'))
-      const preferredChatOrder = ['gpt-6-astra', 'gpt-6.2-astra', 'gpt-5.6-sol']
-      const pickedChat = preferredChatOrder.map((m) => toolCapable.find((o) => o.label === m)).find(Boolean) || toolCapable[0] || chatOpts[0]
+      const pickedChat = toolCapable[0] || chatOpts[0]
       agentConnectionId.value = pickedChat.groupId || ''
       agentModel.value = pickedChat.label
     }
@@ -6134,10 +6502,12 @@ function closeConnection() {
 
 function fillConnectionForm(connection: ConnectionProfile | null) {
   connectionForm.name = connection?.name || ''
-  connectionForm.base_url = connection?.base_url || 'https://api.klong.lat'
+  connectionForm.base_url = connection?.base_url || ''
   connectionForm.api_key = ''
-  connectionForm.default_model = connection?.default_model || 'gpt-image-2'
-  connectionForm.m2a_protocol = Boolean(connection?.m2a_protocol)
+  connectionForm.default_model = connection?.default_model || 'gpt-image-1'
+  connectionForm.image_protocol = connection?.image_protocol || 'auto'
+  connectionForm.chat_protocol = connection?.chat_protocol || 'auto'
+  connectionForm.video_protocol = connection?.video_protocol || 'auto'
   testedModels.value = []
   testedVideoModels.value = []
   testedChatModels.value = []
@@ -6235,7 +6605,7 @@ async function saveConnection() {
       || testedChatModels.value[0]
       || testedAllModels.value[0]
       || connectionForm.default_model
-      || 'gpt-image-2'
+      || 'gpt-image-1'
 
     const path = isNew ? '/api/connections' : `/api/connections/${editingConnectionId.value}`
     const data = await api(path, {
@@ -6585,6 +6955,83 @@ function onMaskFilePick(event: Event) {
   maskPreviewUrl.value = URL.createObjectURL(first)
 }
 
+function onSwitchBananaTask(nextTask: string) {
+  form.task = nextTask
+  if (nextTask === 'upscale') {
+    if (inputImages.value.length > 1) {
+      for (const extra of inputImages.value.slice(1)) URL.revokeObjectURL(extra.previewUrl)
+      inputImages.value = inputImages.value.slice(0, 1)
+    }
+    if (!['2K', '4K', '8K'].includes(String(activeImageResolution.value))) {
+      applyQuickResolution('4K')
+    }
+    form.count = 1
+  } else if (nextTask === 'decompose') {
+    form.background = 'transparent'
+    form.output_format = 'png'
+    if (!form.prompt.trim()) {
+      form.prompt = '将画面拆解为独立分层透明 PNG 图层（前景主体、中景元素、独立文字/装饰层与干净背景层），保持各层边缘干净无杂边'
+    }
+  }
+}
+
+function onSwitchImageBackground(mode: string) {
+  form.background = mode === 'transparent' ? 'transparent' : 'auto'
+  if (form.background === 'transparent' && form.output_format === 'jpeg') {
+    form.output_format = 'png'
+  }
+}
+
+function clearImageDocFile() {
+  imageDocFile.value = null
+}
+
+function onImageDocPick(event: Event) {
+  const el = event.target as HTMLInputElement
+  const f = el.files?.[0]
+  el.value = ''
+  if (!f) return
+  if (f.size > 30 * 1024 * 1024) {
+    showToast('warning', 'PDF 文档体积不能超过 30MB')
+    return
+  }
+  imageDocFile.value = f
+}
+
+function clearImageVideoFile() {
+  imageVideoFile.value = null
+}
+
+function onImageVideoPick(event: Event) {
+  const el = event.target as HTMLInputElement
+  const f = el.files?.[0]
+  el.value = ''
+  if (!f) return
+  if (f.size > 35 * 1024 * 1024) {
+    showToast('warning', '生图内联参考视频体积建议不超过 35MB（更大视频可粘贴 YouTube 链接）')
+    return
+  }
+  imageVideoFile.value = f
+}
+
+function clearVideoDrivingAudio() {
+  videoDrivingAudioFile.value = null
+  videoForm.driving_audio_url = ''
+  videoDrivingAudioOpen.value = false
+}
+
+function onVideoDrivingAudioPick(event: Event) {
+  const el = event.target as HTMLInputElement
+  const f = el.files?.[0]
+  el.value = ''
+  if (!f) return
+  if (f.size > MAX_AUDIO_REF_BYTES) {
+    showToast('warning', '驱动音频体积不能超过 30MB')
+    return
+  }
+  videoDrivingAudioFile.value = f
+}
+
 function clearVideoLastFrame() {
   if (videoLastFramePreview.value) URL.revokeObjectURL(videoLastFramePreview.value)
   videoLastFramePreview.value = ''
@@ -6792,7 +7239,7 @@ function onVideoRefVideoPick(event: Event) {
     for (const added of additions) {
       probeVideoClipDuration(added.previewUrl, added.id)
     }
-    clearVideoLastFrame()
+    if (!currentVideoSpec.value.allow_frames_with_references) clearVideoLastFrame()
     enforceVideoResolutionCaps()
     flushPendingVideoMention('video', startIdx, additions.length)
   }
@@ -6843,7 +7290,7 @@ function pickGalleryVideoForRef(vid: Record<string, any>, replaceSingle = false)
   if (!(knownSec > 0) && preview) {
     probeVideoClipDuration(preview, clipId)
   }
-  clearVideoLastFrame()
+  if (!currentVideoSpec.value.allow_frames_with_references) clearVideoLastFrame()
   videoVideoAssetPickerOpen.value = false
   enforceVideoResolutionCaps()
   flushPendingVideoMention('video', startIdx, 1)
@@ -6876,7 +7323,7 @@ function addVideoRefVideoUrl(replaceSingle = false) {
     },
   ]
   probeVideoClipDuration(u, clipId)
-  clearVideoLastFrame()
+  if (!currentVideoSpec.value.allow_frames_with_references) clearVideoLastFrame()
   videoVideoUrlDraft.value = ''
   videoVideoUrlOpen.value = false
   enforceVideoResolutionCaps()
@@ -6907,7 +7354,7 @@ function onVideoRefAudioPick(event: Event) {
   }
   if (additions.length) {
     videoAudioQueue.value = [...videoAudioQueue.value, ...additions]
-    clearVideoLastFrame()
+    if (!currentVideoSpec.value.allow_frames_with_references) clearVideoLastFrame()
     flushPendingVideoMention('audio', startIdx, additions.length)
   }
 }
@@ -6930,7 +7377,7 @@ function addVideoRefAudioUrl() {
   }
   const startIdx = videoAudioQueue.value.length + 1
   const shortName = u.split('/').pop()?.split('?')[0]?.slice(0, 32) || `链接音频 ${startIdx}`
-  clearVideoLastFrame()
+  if (!currentVideoSpec.value.allow_frames_with_references) clearVideoLastFrame()
   videoAudioQueue.value = [
     ...videoAudioQueue.value,
     {
@@ -7050,13 +7497,53 @@ function resolveConcurrencyChoice(modelId: string, count: number, mode: string):
   return recommendedImageConcurrency(modelId, c)
 }
 
+function validateExtraBodyJson(raw: string): string {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return ''
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    throw new Error('自定义扩展参数 (Extra JSON) 格式有误，请输入合法 JSON 对象，例如 {"seed": 42}')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('自定义扩展参数 (Extra JSON) 顶层必须是 JSON 对象 {...}')
+  }
+  return trimmed
+}
+
 function normalizeModel() {
   const qualities = modelQualityOptions(form.model)
   if (qualities.length && !qualities.includes(form.quality)) {
     form.quality = qualities.includes('auto') ? 'auto' : (qualities.includes('medium') ? 'medium' : qualities[0])
   }
-  if (!isGptImage26Model(form.model) && ['gif', 'svg'].includes(form.output_format)) {
+  if (!isGptImage26Model(form.model) && form.output_format === 'gif') {
     form.output_format = 'auto'
+  }
+  if (!supportsSvgOutput(form.model) && form.output_format === 'svg') {
+    form.output_format = 'auto'
+  }
+  if (!isBanana3Family(form.model) && form.task) {
+    form.task = ''
+  }
+  if (!supportsTransparentBackground(form.model) && form.background !== 'auto') {
+    form.background = 'auto'
+  }
+  if (!supportsMultimodalDocVideoImageInput(form.model)) {
+    clearImageDocFile()
+    clearImageVideoFile()
+    form.youtube_url = ''
+    form.thinking_level = 'auto'
+    form.google_search = false
+    form.image_search = false
+  }
+  const allowedRes = modelResolutionOptions(form.model)
+  if (form.image_size && !allowedRes.includes(form.image_size as ImageResolution)) {
+    applyQuickResolution('1K')
+  }
+  const allowedRatios = modelRatioOptions(form.model)
+  if (form.aspect_ratio && !allowedRatios.includes(form.aspect_ratio as ImageRatio)) {
+    applyQuickRatio('1:1')
   }
   if (isImageOnPreset.value && Number(form.count) > 2) {
     form.count = 2
@@ -7069,8 +7556,12 @@ function startNewCreation() {
   submitting.value = false
   elapsed.value = 0
   clearInputImages()
+  clearImageDocFile()
+  clearImageVideoFile()
+  form.youtube_url = ''
+  form.task = ''
   form.prompt = ''
-  mobileStudioPane.value = 'controls'
+  mobileImagePane.value = 'controls'
 }
 
 function onPickImageHistory(jobId: string) {
@@ -7086,8 +7577,9 @@ function onPickImageHistory(jobId: string) {
 
 function inferMediaMime(file: File): string {
   const raw = String(file.type || '').split(';')[0].trim().toLowerCase()
-  if (raw.startsWith('image/') || raw.startsWith('video/') || raw.startsWith('audio/')) return raw
+  if (raw === 'application/pdf' || raw.startsWith('image/') || raw.startsWith('video/') || raw.startsWith('audio/')) return raw
   const name = String(file.name || '').toLowerCase()
+  if (name.endsWith('.pdf')) return 'application/pdf'
   if (name.endsWith('.mov')) return 'video/quicktime'
   if (name.endsWith('.webm')) return 'video/webm'
   if (name.endsWith('.mp4')) return 'video/mp4'
@@ -7126,7 +7618,12 @@ async function createJob() {
       showToast('warning', '当前密钥暂无可用图像模型，请添加生图密钥')
       return
     }
-    const missingImgRefs = findMissingPromptReferenceTags(form.prompt, inputImages.value.length)
+    if (form.task === 'upscale' && inputImages.value.length < 1) {
+      showToast('warning', '无损直超分模式请先上传 1 张待放大原图')
+      return
+    }
+    const cleanExtraBody = validateExtraBodyJson(form.extra_body)
+    const missingImgRefs = form.task === 'upscale' ? [] : findMissingPromptReferenceTags(form.prompt, inputImages.value.length)
     if (missingImgRefs.length) {
       const proceed = await requestConfirmation({
         title: '提示词引用的参考图尚未补齐',
@@ -7137,33 +7634,55 @@ async function createJob() {
       if (!proceed) return
     }
     submitting.value = true
-    const rawCount = Math.max(1, Number(form.count) || 1)
+    const isUpscaleTask = form.task === 'upscale'
+    const rawCount = isUpscaleTask ? 1 : Math.max(1, Number(form.count) || 1)
     const count = isImageOnPreset.value ? Math.min(2, rawCount) : rawCount
     const qualities = modelQualityOptions(form.model)
     if (isNanoBananaModel(form.model)) form.size = normalizeNanoBananaSize(form.size)
     else if (!isExactImageModel(form.model)) form.size = constrainImageSizeValue(form.size)
     // Strictly sequential encoding guarantees 1:1 visual-to-upload index ordering
     const inputImageData: string[] = []
-    for (const img of inputImages.value) {
+    for (const img of (isUpscaleTask ? inputImages.value.slice(0, 1) : inputImages.value)) {
       inputImageData.push(await fileData(img.file))
     }
     if (inputImageData.length && form.output_format === 'svg') {
       form.output_format = 'auto'
     }
-    const maskImageData = (maskFile.value && inputImageData.length && !['gif', 'svg'].includes(form.output_format))
+    const maskImageData = (!isUpscaleTask && supportsImageMask(form.model) && maskFile.value && inputImageData.length && !['gif', 'svg'].includes(form.output_format))
       ? await fileData(maskFile.value)
+      : ''
+    const docDataUrl = (!isUpscaleTask && supportsMultimodalDocVideoImageInput(form.model) && imageDocFile.value)
+      ? await fileData(imageDocFile.value)
+      : ''
+    const vidDataUrl = (!isUpscaleTask && supportsMultimodalDocVideoImageInput(form.model) && imageVideoFile.value)
+      ? await fileData(imageVideoFile.value)
+      : ''
+    const cleanYoutube = (!isUpscaleTask && supportsMultimodalDocVideoImageInput(form.model))
+      ? String(form.youtube_url || '').trim()
       : ''
     const created: Job = await api('/api/jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...form,
+        prompt: isUpscaleTask ? '' : form.prompt,
+        task: isUpscaleTask ? 'upscale' : '',
+        background: (!isUpscaleTask && supportsTransparentBackground(form.model)) ? form.background : 'auto',
+        thinking_level: (!isUpscaleTask && supportsMultimodalDocVideoImageInput(form.model)) ? form.thinking_level : 'auto',
+        google_search: Boolean(!isUpscaleTask && supportsMultimodalDocVideoImageInput(form.model) && form.google_search),
+        image_search: Boolean(!isUpscaleTask && supportsMultimodalDocVideoImageInput(form.model) && form.image_search),
+        youtube_url: cleanYoutube,
+        extra_body: cleanExtraBody,
         media_type: 'image',
         project_id: 'default',
-        aspect_ratio: (isGeminiModel.value || !form.size) ? form.aspect_ratio : '',
-        image_size: (isGeminiModel.value || !form.size) ? form.image_size : '',
-        submitted_aspect_ratio: activeImageRatio.value,
-        submitted_image_size: activeImageResolution.value,
+        aspect_ratio: isUpscaleTask ? '' : ((isGeminiModel.value || !form.size) ? form.aspect_ratio : ''),
+        image_size: isUpscaleTask
+          ? (['2K', '4K', '8K'].includes(String(activeImageResolution.value)) ? activeImageResolution.value : '4K')
+          : ((isGeminiModel.value || !form.size) ? form.image_size : ''),
+        submitted_aspect_ratio: isUpscaleTask ? 'auto' : activeImageRatio.value,
+        submitted_image_size: isUpscaleTask
+          ? (['2K', '4K', '8K'].includes(String(activeImageResolution.value)) ? activeImageResolution.value : '4K')
+          : activeImageResolution.value,
         quality: (qualities.length && form.quality !== 'auto') ? form.quality : '',
         count,
         concurrency: resolveConcurrencyChoice(form.model, count, concurrencyMode.value),
@@ -7171,6 +7690,8 @@ async function createJob() {
         retries: networkRetries.value,
         input_images: inputImageData,
         ...(maskImageData ? { mask_image: maskImageData } : {}),
+        ...(docDataUrl ? { input_file: docDataUrl } : {}),
+        ...(vidDataUrl ? { input_video: vidDataUrl } : {}),
         ...(form.output_format === 'gif'
           ? {
               ...(Number(form.frame_count) > 0 ? { frame_count: Number(form.frame_count) } : {}),
@@ -7184,7 +7705,7 @@ async function createJob() {
     job.value = created
     startedAt.value = Date.parse(created.started_at || created.created_at || '') || Date.now()
     elapsed.value = 0
-    mobileStudioPane.value = 'stage'
+    mobileImagePane.value = 'stage'
     if (typeof window !== 'undefined' && window.innerWidth <= 820) {
       nextTick(() => imageStageCardEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     }
@@ -7203,8 +7724,11 @@ function normalizeVideoModel() {
   if (!spec.resolutions.includes(videoForm.resolution)) videoForm.resolution = spec.resolutions.includes('720p') ? '720p' : spec.resolutions[0]
   if (!spec.ratios.includes(videoForm.aspect_ratio)) videoForm.aspect_ratio = spec.ratios[0] || '16:9'
   if (!spec.modes.includes(videoForm.task_mode)) videoForm.task_mode = spec.modes[0] || 'generate'
-  videoForm.seconds = Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(videoForm.seconds) || spec.default_seconds))
+  if (!(spec.supports_auto_seconds && Number(videoForm.seconds) === -1)) {
+    videoForm.seconds = Math.max(spec.min_seconds, Math.min(spec.max_seconds, Number(videoForm.seconds) || spec.default_seconds))
+  }
   if (!spec.supports_last_frame) clearVideoLastFrame()
+  if (!spec.supports_driving_audio) clearVideoDrivingAudio()
   if (spec.max_reference_images !== undefined && spec.max_reference_images >= 0 && videoImageQueue.value.length > spec.max_reference_images) {
     const kept = videoImageQueue.value.slice(0, spec.max_reference_images)
     for (const extra of videoImageQueue.value.slice(spec.max_reference_images)) {
@@ -7259,7 +7783,7 @@ function reuseVideoAssetPrompt(vid: Record<string, any>) {
     videoForm.model = String(vid.model)
     normalizeVideoModel()
   }
-  mobileStudioPane.value = 'controls'
+  mobileVideoPane.value = 'controls'
   showToast('info', '已填入该样片的提示词与参数')
 }
 
@@ -7271,12 +7795,14 @@ function resetVideoCreation() {
   clearVideoImageQueue()
   clearVideoRefVideos()
   clearVideoRefAudios()
+  clearVideoDrivingAudio()
   clearVideoLastFrame()
   videoForm.prompt = ''
   videoForm.reference_url = ''
   videoForm.task_mode = 'generate'
   videoForm.seed = ''
-  mobileStudioPane.value = 'controls'
+  videoForm.extra_body = ''
+  mobileVideoPane.value = 'controls'
 }
 
 async function sendVideoAssetToWorkbench(vid: Record<string, any>, targetMode: 'generate' | 'edit' | 'extend' = 'extend') {
@@ -7332,7 +7858,7 @@ async function sendVideoAssetToWorkbench(vid: Record<string, any>, targetMode: '
     videoForm.prompt = `保持 ${clipRefTag} 主体动作连贯，调整画面光影与细节氛围：`
   }
   enforceVideoResolutionCaps()
-  mobileStudioPane.value = 'controls'
+  mobileVideoPane.value = 'controls'
   if (activeView.value !== 'video') await switchView('video')
 }
 
@@ -7357,7 +7883,7 @@ async function sendVideoAssetToUpscale(vid: Record<string, any>) {
     videoVideoUrlDraft.value = String(vid.remote_url || vid.url)
     addVideoRefVideoUrl(true)
   }
-  mobileStudioPane.value = 'controls'
+  mobileVideoPane.value = 'controls'
   if (activeView.value !== 'video') await switchView('video')
   showToast('info', '已载入待超分视频，点击下方按钮即可执行 2× 画质超分')
 }
@@ -7396,9 +7922,9 @@ async function upgradeKlingDraftToMaster() {
     videoJob.value = created
     videoStartedAt.value = Date.parse(created.started_at || created.created_at || '') || Date.now()
     videoElapsed.value = 0
-    mobileStudioPane.value = 'stage'
+    mobileVideoPane.value = 'stage'
     if (typeof window !== 'undefined' && window.innerWidth <= 820) {
-      nextTick(() => imageStageCardEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+      nextTick(() => videoStageCardEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     }
     upsertJobHistory(created)
     startPollingJob(created.id)
@@ -7423,6 +7949,7 @@ async function createVideoJob() {
       return
     }
     normalizeVideoModel()
+    const cleanVideoExtraBody = validateExtraBodyJson(videoForm.extra_body)
     const spec = currentVideoSpec.value
     const upscaleOnly = isVideoUpscaleMode.value
     const singleVideoEditOrExtend = isSeedanceEditOrExtend.value
@@ -7461,8 +7988,11 @@ async function createVideoJob() {
         if (la.sourceKind === 'local' && la.file) totalLocalUploadBytes += la.file.size
       }
     }
-    if (!isVideoEditOrExtend.value && !upscaleOnly && spec.supports_last_frame && !videoClipQueue.value.length && !videoAudioQueue.value.length && videoLastFrameFile.value) {
+    if (!isVideoEditOrExtend.value && !upscaleOnly && spec.supports_last_frame && (spec.allow_frames_with_references || (!videoClipQueue.value.length && !videoAudioQueue.value.length)) && videoLastFrameFile.value) {
       totalLocalUploadBytes += videoLastFrameFile.value.size
+    }
+    if (!upscaleOnly && spec.supports_driving_audio && videoDrivingAudioFile.value) {
+      totalLocalUploadBytes += videoDrivingAudioFile.value.size
     }
     if (totalLocalUploadBytes > MAX_TOTAL_UPLOAD_BYTES) {
       showToast('warning', `单次上传的本地素材总体积不能超过 480MB（当前约 ${(totalLocalUploadBytes / 1024 / 1024).toFixed(1)}MB）`)
@@ -7540,8 +8070,13 @@ async function createVideoJob() {
         }
       }
 
-      const lastFrameData = (!isVideoEditOrExtend.value && !upscaleOnly && spec.supports_last_frame && !orderedReferenceVideos.length && !refAudios.length && videoLastFrameFile.value)
+      const lastFrameData = (!isVideoEditOrExtend.value && !upscaleOnly && spec.supports_last_frame && (spec.allow_frames_with_references || (!orderedReferenceVideos.length && !refAudios.length)) && videoLastFrameFile.value)
         ? await encodeLocalMedia(videoLastFrameFile.value)
+        : ''
+      const drivingAudioData = (!upscaleOnly && spec.supports_driving_audio)
+        ? (videoDrivingAudioFile.value
+            ? await encodeLocalMedia(videoDrivingAudioFile.value)
+            : videoForm.driving_audio_url.trim())
         : ''
 
       const seedClean = String(videoForm.seed ?? '').trim()
@@ -7567,6 +8102,8 @@ async function createVideoJob() {
           ...(spec.supports_mute_voice ? { mute_voice: Boolean(videoForm.mute_voice) } : {}),
           ...(videoForm.model.toLowerCase() === 'minimax-h3' ? { style: Number(videoForm.style) || 1 } : {}),
           ...(spec.supports_seed && seedNum !== undefined ? { seed: seedNum } : {}),
+          ...(drivingAudioData ? { driving_audio: drivingAudioData } : {}),
+          ...(cleanVideoExtraBody ? { extra_body: cleanVideoExtraBody } : {}),
           filename: videoForm.filename,
           timeout: requestTimeout.value,
           ordered_reference_images: orderedReferenceImages,
@@ -7579,7 +8116,7 @@ async function createVideoJob() {
       videoJob.value = created
       videoStartedAt.value = Date.parse(created.started_at || created.created_at || '') || Date.now()
       videoElapsed.value = 0
-      mobileStudioPane.value = 'stage'
+      mobileVideoPane.value = 'stage'
       if (typeof window !== 'undefined' && window.innerWidth <= 820) {
         nextTick(() => videoStageCardEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
       }
@@ -7656,7 +8193,7 @@ async function reuseArtworkRecipe(source: Record<string, any>, closeViewer = fal
     restoreFormRatioAndSize(detail)
     const refList = Array.isArray(detail.references) ? detail.references : []
     const loadedRefs = await loadReferencesIntoForm(refList, false)
-    mobileStudioPane.value = 'controls'
+    mobileImagePane.value = 'controls'
     if (activeView.value !== 'create') await switchView('create')
     showToast('success', loadedRefs > 0 ? `已复用完整提示词与 ${loadedRefs} 张原始参考图` : '已复用完整提示词与画面规格')
   } catch (error: any) {
@@ -7673,7 +8210,7 @@ function fillOnlyPromptFromViewer() {
   }
   restoreFormRatioAndSize(selectedImage.value)
   closeImageViewer()
-  mobileStudioPane.value = 'controls'
+  mobileImagePane.value = 'controls'
   void switchView('create')
   showToast('info', '已填入提示词与模型参数')
 }
@@ -7702,7 +8239,7 @@ async function sendAssetToVideo(asset: Record<string, any>) {
     }]
   }
   enforceVideoResolutionCaps()
-  mobileStudioPane.value = 'controls'
+  mobileVideoPane.value = 'controls'
   if (!videoForm.prompt.trim() && asset.prompt) {
     videoForm.prompt = `保持画面主体与光影一致，镜头平稳推进：${String(asset.prompt).slice(0, 140)}`
   }
@@ -7728,7 +8265,7 @@ async function sendAssetToImage(
       form.prompt = String(asset.prompt)
     }
     if (!isImageJobRunning.value) job.value = null
-    mobileStudioPane.value = 'controls'
+    mobileImagePane.value = 'controls'
     if (activeView.value !== 'create') await switchView('create')
     showToast('info', append ? `已追加至参考图 (${inputImages.value.length}/${MAX_INPUT_IMAGES})` : '已设为参考图')
   } catch (error: any) {
@@ -7787,8 +8324,36 @@ function startNewAgentSession() {
   }
 }
 
+function normalizedAgentInputFile(file: File): File | null {
+  const img = normalizedInputFile(file)
+  if (img) {
+    if (img.size > MAX_INPUT_BYTES) {
+      showToast('warning', `图片 ${img.name} 超过 30MB 上限`)
+      return null
+    }
+    return img
+  }
+  const declared = String(file.type || '').toLowerCase()
+  const ext = file.name.split('.').pop()?.toLowerCase() || ''
+  const vidMime = (declared === 'video/mp4' || ext === 'mp4')
+    ? 'video/mp4'
+    : (declared === 'video/webm' || ext === 'webm')
+      ? 'video/webm'
+      : (declared === 'video/quicktime' || ext === 'mov')
+        ? 'video/quicktime'
+        : ''
+  if (vidMime) {
+    if (file.size > 35 * 1024 * 1024) {
+      showToast('warning', `视频 ${file.name} 超过 35MB 对话直传上限（长视频可直接发 YouTube 链接分析）`)
+      return null
+    }
+    return declared === vidMime ? file : new File([file], file.name, { type: vidMime, lastModified: file.lastModified })
+  }
+  return null
+}
+
 function onAgentRefClick() {
-  if (boardImageAssets.value.length) {
+  if (boardAssets.value.length) {
     agentAssetPickerOpen.value = !agentAssetPickerOpen.value
   } else {
     agentFileInput.value?.click()
@@ -7796,7 +8361,7 @@ function onAgentRefClick() {
 }
 
 async function uploadAndAttachAgentFiles(rawFiles: File[]) {
-  const valid = rawFiles.map(normalizedInputFile).filter((f): f is File => Boolean(f)).slice(0, 8)
+  const valid = rawFiles.map(normalizedAgentInputFile).filter((f): f is File => Boolean(f)).slice(0, 8)
   if (!valid.length) return
   try {
     uploadingAgentImage.value = true
@@ -7891,6 +8456,15 @@ async function deleteQuickReferenceAsset(asset: Record<string, any>) {
   const id = String(asset?.id || '').trim()
   if (!id) return
   const isVid = asset?.media_type === 'video'
+  if (!isImgBroken(asset)) {
+    const ok = await requestConfirmation({
+      title: isVid ? '永久删除该视频？' : '永久删除该作品？',
+      message: `将从本地作品库移除「${asset?.name || id}」，删除后不可恢复。`,
+      confirmLabel: '删除',
+      tone: 'danger',
+    })
+    if (!ok) return
+  }
   boardAssets.value = boardAssets.value.filter((item) => String(item.id) !== id)
   galleryItems.value = galleryItems.value.filter((item) => String(item.id) !== id)
   gallerySelectedIds.delete(id)
@@ -7932,8 +8506,11 @@ type SlashCommandOption = {
 const AGENT_SLASH_COMMANDS: SlashCommandOption[] = [
   { cmd: '/生图', keywords: 'image draw 图 画 海报', icon: 'lucide:image', desc: '调用图像模型生成高清画作', template: '请调用生图工具生成画面：' },
   { cmd: '/四图并发', keywords: 'batch 4 多图 并发 方案', icon: 'lucide:layout-grid', desc: '一次并发生成 4 张不同构图方案', template: '请调用生图工具并发生成 4 张（count=4）：' },
-  { cmd: '/动图GIF', keywords: 'gif 动图 表情包 循环', icon: 'lucide:film', desc: '使用 GPT-Image 2.6 生成循环 GIF 动图', template: '请使用 gpt-image-2.6 生成 GIF 循环动图（output_format="gif"）：' },
-  { cmd: '/矢量SVG', keywords: 'svg 矢量 logo 图标', icon: 'lucide:wand-sparkles', desc: '使用 GPT-Image 2.6 生成可缩放 SVG 矢量图', template: '请使用 gpt-image-2.6 生成 SVG 矢量图标或插画（output_format="svg"）：' },
+  { cmd: '/识视频', keywords: 'video analyze 识视频 视频分析 分镜', icon: 'lucide:video', desc: '上传 MP4 或粘贴 YouTube 链接分析运镜与分镜', template: '请观看并详细拆解这段视频的分镜结构、镜头运动、光影色调与复刻提示词：' },
+  { cmd: '/图层拆解', keywords: 'layer png 透明 分层 banana3', icon: 'lucide:layers', desc: '拆解画面为独立分层透明 PNG 素材', template: '请调用生图工具将画面拆解为独立分层透明 PNG 图层（主体、装饰与背景分离）：' },
+  { cmd: '/无损超分', keywords: 'upscale 4k 8k 超分 放大', icon: 'lucide:maximize-2', desc: '对原图或视频执行高清无损超分放大', template: '请对当前参考素材执行高清超分放大：' },
+  { cmd: '/动图GIF', keywords: 'gif 动图 表情包 循环', icon: 'lucide:film', desc: '生成循环 GIF 动图', template: '请调用生图工具生成 GIF 循环动图（output_format="gif"）：' },
+  { cmd: '/矢量SVG', keywords: 'svg 矢量 logo 图标', icon: 'lucide:wand-sparkles', desc: '生成可缩放 SVG 矢量图', template: '请调用生图工具生成 SVG 矢量图标或插画（output_format="svg"）：' },
   { cmd: '/转视频', keywords: 'video 视频 运镜 动画', icon: 'lucide:clapperboard', desc: '调用视频模型创作运镜短片', template: '请调用视频生成工具创作视频：' },
   { cmd: '/润色提示词', keywords: 'prompt 提示词 扩写 润色', icon: 'lucide:sparkles', desc: '将简单想法扩写为专业生图与视频运镜提示词', template: '请帮我将以下画面想法扩写润色为高质量 AI 生图与视频运镜提示词（先输出提示词方案，暂不直接调用生成）：' },
   { cmd: '/联网搜索', keywords: 'search web 搜索 联网 资讯', icon: 'lucide:search', desc: '实时检索最新网页信息并整理要点', template: '请联网搜索并整理最新信息：' },
@@ -7948,6 +8525,7 @@ const editingUserText = ref('')
 const editingUserAssetIds = ref<string[]>([])
 const copiedChatMsgId = ref('')
 const retryModelMenuMsgId = ref('')
+const retryMenuFloatingStyle = ref<Record<string, string>>({})
 let copiedChatMsgTimer: ReturnType<typeof setTimeout> | null = null
 
 const filteredSlashCommands = computed<SlashCommandOption[]>(() => {
@@ -7993,8 +8571,39 @@ const retryModelOptions = computed<SelectOption[]>(() => (
   agentEngine.value === 'api' ? agentModelSelectOptions.value : cliModelSelectOptions.value
 ))
 
-function toggleRetryModelMenu(msgId: string) {
-  retryModelMenuMsgId.value = retryModelMenuMsgId.value === msgId ? '' : msgId
+function toggleRetryModelMenu(msgId: string, ev?: MouseEvent) {
+  if (retryModelMenuMsgId.value === msgId) {
+    retryModelMenuMsgId.value = ''
+    return
+  }
+  if (ev && typeof window !== 'undefined' && window.innerWidth > 820) {
+    const btn = (ev.currentTarget as HTMLElement | null) || (ev.target as HTMLElement | null)
+    const rect = btn?.getBoundingClientRect()
+    if (rect) {
+      const menuWidth = 248
+      const left = Math.max(10, Math.min(rect.left, window.innerWidth - menuWidth - 10))
+      if (rect.top - 16 >= 220) {
+        retryMenuFloatingStyle.value = {
+          position: 'fixed',
+          left: `${Math.round(left)}px`,
+          bottom: `${Math.round(window.innerHeight - rect.top + 6)}px`,
+          top: 'auto',
+          width: `${menuWidth}px`,
+          zIndex: '295',
+        }
+      } else {
+        retryMenuFloatingStyle.value = {
+          position: 'fixed',
+          left: `${Math.round(left)}px`,
+          top: `${Math.round(rect.bottom + 6)}px`,
+          bottom: 'auto',
+          width: `${menuWidth}px`,
+          zIndex: '295',
+        }
+      }
+    }
+  }
+  retryModelMenuMsgId.value = msgId
 }
 
 function onAgentKeydown(event: KeyboardEvent) {
@@ -8035,12 +8644,13 @@ function onAgentKeydown(event: KeyboardEvent) {
   }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault()
-    if (!isAgentRunning.value && agentDraft.value.trim()) submitAgentTurn()
+    if (!isAgentRunning.value && (agentDraft.value.trim() || agentAttachedAssets.value.length)) submitAgentTurn()
   }
 }
 
 function submitAgentTurn() {
-  const text = agentDraft.value.trim() || (agentAttachedAssets.value.length ? '请帮我分析这张参考图' : '')
+  const hasOnlyVideos = agentAttachedAssets.value.length > 0 && agentAttachedAssets.value.every((a) => a.media_type === 'video')
+  const text = agentDraft.value.trim() || (agentAttachedAssets.value.length ? (hasOnlyVideos ? '请帮我观看并分析这段视频的画面内容、运镜节奏与细节' : '请帮我分析这份参考素材') : '')
   if (!text || isAgentRunning.value) return
   const assetIds = agentAttachedAssets.value.map((a) => String(a.id))
   agentDraft.value = ''
@@ -8799,7 +9409,7 @@ async function refillFromImageHistory(item: HistoryRecordItem) {
       form.model = item.model
       normalizeModel()
     }
-    mobileStudioPane.value = 'controls'
+    mobileImagePane.value = 'controls'
     showToast('info', '已回填该记录的提示词与模型')
   }
 }
@@ -8814,7 +9424,7 @@ async function refillFromVideoHistory(item: HistoryRecordItem) {
   if (full.aspect_ratio) videoForm.aspect_ratio = String(full.aspect_ratio)
   if (full.resolution) videoForm.resolution = String(full.resolution)
   if (full.seconds) videoForm.seconds = Number(full.seconds)
-  mobileStudioPane.value = 'controls'
+  mobileVideoPane.value = 'controls'
   showToast('info', '已回填该视频记录的完整提示词与参数')
 }
 
@@ -8959,7 +9569,7 @@ function applyPromptToImage(item: Prompt) {
   }
   form.prompt = item.prompt
   form.filename = item.title.replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 60) || 'generated'
-  mobileStudioPane.value = 'controls'
+  mobileImagePane.value = 'controls'
   void switchView('create')
 }
 
@@ -8978,7 +9588,7 @@ async function applyPromptFromViewer() {
   if (current.url) {
     await loadReferencesIntoForm([{ name: current.name || 'prompt-ref', url: current.url }], false)
   }
-  mobileStudioPane.value = 'controls'
+  mobileImagePane.value = 'controls'
   closeImageViewer()
   void switchView('create')
 }
@@ -9132,6 +9742,10 @@ async function runOneClickUpdate() {
 // Helpers
 async function switchView(view: WorkspaceView) {
   activeView.value = view
+  retryModelMenuMsgId.value = ''
+  if (typeof window !== 'undefined' && view !== 'agent') {
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
   if (view === 'create' || view === 'video') void loadJobHistory(true)
   if (view === 'agent' || view === 'create' || view === 'video') void loadBoardAssets()
   if (view === 'gallery') await resetGallery()
@@ -9210,6 +9824,9 @@ async function copyPrompt(value = '') {
 
 function showToast(type: ToastTone, message: string) {
   const id = `${Date.now()}-${++toastSequence}`
+  while (toasts.value.length >= 4) {
+    toasts.value.shift()
+  }
   toasts.value.push({ id, type, message })
   setTimeout(() => removeToast(id), 3000)
 }
@@ -9309,6 +9926,24 @@ watch(galleryKeyword, () => {
   galleryFilterTimer = setTimeout(() => void resetGallery(1), 300)
 })
 watch(() => form.count, () => normalizeModel())
+watch(
+  () => Boolean(connectionOpen.value || updaterOpen.value || selectedImage.value || confirmation.value),
+  (locked) => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('modal-lock', locked)
+    }
+  },
+)
+watch(mobileImagePane, () => {
+  if (typeof window !== 'undefined' && window.innerWidth <= 820) {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+})
+watch(mobileVideoPane, () => {
+  if (typeof window !== 'undefined' && window.innerWidth <= 820) {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+})
 
 function bindObserver() {
   observer?.disconnect()
@@ -9372,9 +10007,15 @@ onUnmounted(() => {
   stopAgentStreamClient()
   if (elapsedTickTimer) clearInterval(elapsedTickTimer)
   clearInputImages()
+  clearImageDocFile()
+  clearImageVideoFile()
   clearVideoImageQueue()
   clearVideoRefVideos()
   clearVideoRefAudios()
+  clearVideoDrivingAudio()
+  if (typeof document !== 'undefined') {
+    document.documentElement.classList.remove('modal-lock')
+  }
   studioRuntime?.dispose()
 })
 </script>

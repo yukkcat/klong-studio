@@ -216,6 +216,12 @@ a {
   52%, 100% { opacity: 0; }
 }
 
+html.modal-lock,
+html.modal-lock body {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
 .spin {
   animation: st-spin 0.85s linear infinite;
 }
@@ -508,10 +514,11 @@ html[data-theme="light"] .ka-tabs-root.variant-capsule {
 
 .ka-select-popover {
   position: fixed;
-  z-index: 220;
+  z-index: 280;
   border-radius: var(--st-radius-lg);
   background: var(--st-popover);
   backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--st-border-strong);
   box-shadow: var(--st-shadow-popover);
   display: flex;
@@ -544,7 +551,7 @@ html[data-theme="light"] .ka-tabs-root.variant-capsule {
 .ka-sheet-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 215;
+  z-index: 275;
   background: rgba(8, 8, 10, 0.58);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
@@ -577,16 +584,16 @@ html[data-theme="light"] .ka-tabs-root.variant-capsule {
 .ka-select-popover.is-mobile-sheet {
   left: 0 !important;
   right: 0 !important;
-  bottom: 0 !important;
+  bottom: max(0px, calc(100dvh - var(--ka-vvh, 100dvh) - var(--ka-vvt, 0px))) !important;
   top: auto !important;
   width: 100% !important;
-  max-height: 78dvh;
+  max-height: min(78dvh, calc(var(--ka-vvh, 100dvh) - 20px));
   border-radius: 22px 22px 0 0;
   border-left: 0;
   border-right: 0;
   border-bottom: 0;
-  padding-bottom: env(safe-area-inset-bottom, 10px);
-  --ka-menu-max-h: 56dvh;
+  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  --ka-menu-max-h: min(56dvh, calc(var(--ka-vvh, 100dvh) - 132px));
 }
 
 .ka-sheet-enter-active,
@@ -2452,7 +2459,8 @@ html[data-theme="light"] .ka-ratio-tile.active {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   flex-shrink: 0;
   font-size: 12.5px;
   color: var(--st-text-2);
@@ -2988,10 +2996,29 @@ html[data-theme="light"] .ka-ratio-tile.active {
   background: var(--st-card);
   border: 1px solid var(--st-border-strong);
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.34);
-  z-index: 65;
+  z-index: 280;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+.ka-hist-panel.is-teleported {
+  position: fixed;
+  right: auto;
+  top: auto;
+}
+.ka-hist-panel.is-mobile-sheet {
+  position: fixed;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  top: auto !important;
+  width: 100% !important;
+  max-height: min(76dvh, calc(var(--ka-vvh, 100dvh) - 20px));
+  border-radius: 22px 22px 0 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
 }
 
 .ka-hist-head {
@@ -3608,11 +3635,15 @@ html[data-theme="light"] .ka-ratio-tile.active {
   inset: 0;
   background: var(--st-backdrop);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
-  z-index: 90;
+  z-index: 200;
+}
+.ka-backdrop:has(.ka-confirm-modal) {
+  z-index: 340;
 }
 
 .ka-modal {
@@ -4086,6 +4117,12 @@ html[data-theme="light"] .ka-ratio-tile.active {
   padding: 16px;
   overflow: hidden;
 }
+.ka-lightbox-close-float {
+  display: none;
+}
+.ka-icon-btn.is-starred-btn {
+  color: #fbbf24;
+}
 .ka-lightbox-copy-float {
   position: absolute;
   top: 14px;
@@ -4218,36 +4255,45 @@ html[data-theme="light"] .ka-ratio-tile.active {
 }
 
 /* ==========================================================================
-   7. Unified Sonner-Style Toaster
+   7. Top-Center Capsule Toaster (1:1 aigate Design System, Desktop & Mobile)
    ========================================================================== */
 .ka-toaster {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 240;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translateX(-50%);
+  z-index: 560;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
   pointer-events: none;
-  max-width: min(380px, calc(100vw - 32px));
+  width: max-content;
+  max-width: min(460px, calc(100vw - 24px));
 }
 
 .ka-toast-item {
   pointer-events: auto;
-  min-width: 240px;
-  padding: 11px 15px;
-  border-radius: var(--st-radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 16px;
+  border-radius: 999px;
   background: var(--st-popover);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--st-border-strong);
   color: var(--st-text);
   box-shadow: var(--st-shadow-float);
-  backdrop-filter: blur(18px);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.45;
+  font-size: 12.5px;
+  font-weight: 560;
+  line-height: 1.4;
   cursor: pointer;
 }
 
@@ -4256,7 +4302,6 @@ html[data-theme="light"] .ka-ratio-tile.active {
 }
 
 .ka-toast-text {
-  flex: 1;
   min-width: 0;
   word-break: break-word;
 }
@@ -4289,7 +4334,7 @@ html[data-theme="light"] .ka-ratio-tile.active {
 .ka-toast-enter-from,
 .ka-toast-leave-to {
   opacity: 0;
-  transform: translateY(8px) scale(0.98);
+  transform: translateY(-8px) scale(0.96);
 }
 
 /* ==========================================================================
@@ -4895,6 +4940,13 @@ html[data-theme="light"] .ka-ratio-tile.active {
     pointer-events: auto;
     transform: translateY(0);
   }
+  .ka-ref-order-bar {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ka-mention-kbd-hint {
+    display: none;
+  }
   .ka-session-del {
     opacity: 0.85;
   }
@@ -5037,6 +5089,8 @@ html[data-theme="light"] .ka-ratio-tile.active {
 
   .ka-mobile-brand-btn {
     display: inline-flex;
+    flex-shrink: 1;
+    min-width: 0;
   }
   .ka-app.is-view-agent .ka-mobile-brand-btn .ka-dino-badge {
     display: none;
@@ -5320,24 +5374,31 @@ html[data-theme="light"] .ka-ratio-tile.active {
     padding: 8px 0 2px;
     flex-shrink: 0;
   }
+  .ka-mobile-scrim.is-inspector-scrim {
+    position: fixed;
+    z-index: 185;
+  }
   .ka-agent-inspector {
+    position: fixed;
+    z-index: 190;
     left: 0;
     right: 0;
     bottom: 0;
     top: auto;
     width: 100% !important;
-    height: min(82dvh, 660px);
+    height: min(82dvh, calc(var(--ka-vvh, 100dvh) - 12px));
     border-left: 0;
     border-right: 0;
     border-bottom: 0;
     border-top: 1px solid var(--st-border-strong);
     border-radius: 22px 22px 0 0;
+    padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
     transform: translate3d(0, 0, 0);
     transition: transform 280ms var(--st-ease-out), opacity 200ms ease;
   }
   .ka-agent-inspector.collapsed {
     width: 100% !important;
-    height: min(82dvh, 660px);
+    height: min(82dvh, calc(var(--ka-vvh, 100dvh) - 12px));
     transform: translate3d(0, 105%, 0);
     opacity: 0;
     pointer-events: none;
@@ -5386,6 +5447,10 @@ html[data-theme="light"] .ka-ratio-tile.active {
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
   }
+  .ka-app.is-kbd-open .ka-control-foot {
+    position: static;
+    bottom: auto;
+  }
   .ka-input {
     height: 38px;
     font-size: 16px;
@@ -5425,7 +5490,7 @@ html[data-theme="light"] .ka-ratio-tile.active {
 
   /* Unified Native iOS Bottom Sheets for Modals & Lightbox (VisualViewport Keyboard-Safe) */
   .ka-backdrop {
-    z-index: 120;
+    z-index: 200;
     top: var(--ka-vvt, 0px);
     height: var(--ka-vvh, 100dvh);
     bottom: auto;
@@ -5441,11 +5506,11 @@ html[data-theme="light"] .ka-ratio-tile.active {
     border-left: 0;
     border-right: 0;
     border-bottom: 0;
-    padding-bottom: env(safe-area-inset-bottom, 12px);
+    padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
   }
   .ka-modal.ka-settings-modal {
     width: 100%;
-    height: min(82dvh, calc(var(--ka-vvh, 100dvh) - 10px));
+    height: min(84dvh, calc(var(--ka-vvh, 100dvh) - 10px));
     max-height: calc(var(--ka-vvh, 100dvh) - 8px);
     padding-bottom: 0;
   }
@@ -5456,7 +5521,7 @@ html[data-theme="light"] .ka-ratio-tile.active {
     padding: 14px 16px 16px;
   }
   .ka-modal.ka-settings-modal .ka-modal-foot-bar {
-    padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 8px));
+    padding: 10px 16px calc(10px + max(8px, env(safe-area-inset-bottom, 0px)));
   }
   .ka-app.is-kbd-open .ka-modal.ka-settings-modal .ka-modal-foot-bar {
     padding-bottom: 10px;
@@ -5499,6 +5564,29 @@ html[data-theme="light"] .ka-ratio-tile.active {
     padding: 12px;
     flex-shrink: 0;
   }
+  .ka-lightbox-close-float {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 4;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(15, 15, 18, 0.76);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    color: rgba(244, 244, 245, 0.96);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
+  }
+  .ka-lightbox-copy-float {
+    top: 10px;
+    left: 10px;
+    right: auto;
+  }
   .ka-lightbox-aside {
     flex: 1;
     min-height: 0;
@@ -5506,10 +5594,14 @@ html[data-theme="light"] .ka-ratio-tile.active {
     overflow-y: auto;
     border-left: 0;
     border-top: 1px solid var(--st-border);
-    padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 10px));
+    padding: 14px 16px calc(14px + max(10px, env(safe-area-inset-bottom, 0px)));
+  }
+  .ka-lightbox-prompt-field {
+    flex: none;
   }
   .ka-lightbox-prompt-box {
-    max-height: 24dvh;
+    flex: none;
+    max-height: 22dvh;
   }
 
   /* Prompt Hub & Gallery Mobile Symmetric 2-Row Toolbars & Inertial Chip Strip */
@@ -5593,10 +5685,12 @@ html[data-theme="light"] .ka-ratio-tile.active {
   }
 
   .ka-toaster {
-    left: 12px;
-    right: 12px;
-    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
-    max-width: none;
+    top: calc(12px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 20px);
   }
 }
 
@@ -5620,6 +5714,46 @@ html[data-theme="light"] .ka-ratio-tile.active {
   }
   .ka-gallery-grid .ka-art-card > div:last-child .ka-btn.sm {
     display: none;
+  }
+  .ka-gallery-controls-row {
+    flex-wrap: wrap;
+  }
+  .ka-gallery-search.ka-search-input-wrap {
+    flex: 1 1 100%;
+  }
+  .ka-agent-inspector .ka-field-row {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ka-settings-pane .ka-tabs-btn {
+    padding: 0 5px;
+    font-size: 11.5px;
+  }
+  .ka-select-body.split {
+    display: flex;
+    flex-direction: column;
+  }
+  .ka-select-rail {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--st-border);
+    padding: 7px 10px;
+    gap: 6px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .ka-select-rail::-webkit-scrollbar {
+    display: none;
+  }
+  .ka-select-rail-item {
+    width: auto;
+    flex-shrink: 0;
+    min-height: 30px;
+    padding: 0 11px;
+    border-radius: 999px;
   }
 }
 
@@ -5731,11 +5865,13 @@ html[data-theme="light"] .ka-ratio-tile.active {
   justify-content: center;
   cursor: pointer;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.16s, transform 0.16s, color 0.16s;
 }
 .ka-art-card:hover .ka-card-star-btn,
 .ka-card-star-btn.is-starred {
   opacity: 1;
+  pointer-events: auto;
 }
 .ka-card-star-btn.is-starred {
   color: #fbbf24;
@@ -6781,6 +6917,71 @@ html[data-theme="light"] .ka-ratio-tile.active {
   font-variant-numeric: tabular-nums;
   text-align: center;
   outline: none;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.ka-unit-capsule input::-webkit-outer-spin-button,
+.ka-unit-capsule input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.ka-proto-select-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 580px) {
+  .ka-proto-select-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ka-proto-sub-label {
+  font-size: 11px;
+  color: var(--st-text-3);
+  font-weight: 540;
+}
+
+.ka-extra-json-textarea {
+  width: 100%;
+  min-height: 62px;
+  max-height: 150px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--st-border);
+  background: var(--st-inset);
+  color: var(--st-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.15s;
+}
+.ka-extra-json-textarea:focus {
+  border-color: var(--st-border-focus);
+}
+
+.ka-retry-model-popover.is-teleported {
+  position: fixed;
+  bottom: auto;
+  left: auto;
+  z-index: 280;
+}
+.ka-retry-model-popover.is-mobile-sheet {
+  position: fixed;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  top: auto !important;
+  width: 100% !important;
+  max-height: min(68dvh, calc(var(--ka-vvh, 100dvh) - 24px));
+  border-radius: 22px 22px 0 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  padding: 8px 10px calc(10px + max(8px, env(safe-area-inset-bottom, 0px)));
+  z-index: 280;
 }
 
 .ka-unit-capsule:focus-within {
