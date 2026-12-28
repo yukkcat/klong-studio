@@ -80,30 +80,49 @@ function setItemRef(key: string, el: HTMLButtonElement | null) {
 }
 
 function measure() {
-  const activeEl = itemMap.get(String(props.modelValue))
-  if (!activeEl || !trackEl.value || activeEl.offsetWidth <= 0) {
+  const root = trackEl.value
+  if (!root) return
+  const activeEl = itemMap.get(String(props.modelValue)) || root.querySelector<HTMLElement>('.ka-tabs-btn.active')
+  if (!activeEl) {
     glider.visible = false
     return
   }
+  const rootRect = root.getBoundingClientRect()
+  const btnRect = activeEl.getBoundingClientRect()
+  if (btnRect.width <= 0 || rootRect.width <= 0) {
+    glider.visible = false
+    return
+  }
+  const scaleX = root.offsetWidth > 0 ? (rootRect.width / root.offsetWidth) : 1
+  const scaleY = root.offsetHeight > 0 ? (rootRect.height / root.offsetHeight) : 1
+  const cs = window.getComputedStyle(root)
+  const borderL = parseFloat(cs.borderLeftWidth) || 0
+  const borderT = parseFloat(cs.borderTopWidth) || 0
+  const borderB = parseFloat(cs.borderBottomWidth) || 0
+  const btnW = btnRect.width / (scaleX || 1)
+  const btnH = btnRect.height / (scaleY || 1)
+  const rawX = ((btnRect.left - rootRect.left) / (scaleX || 1)) - borderL + root.scrollLeft
+  const innerH = (rootRect.height / (scaleY || 1)) - borderT - borderB
+
   if (props.variant === 'line') {
     const pad = props.options.length > 3 ? 6 : 0
-    glider.left = activeEl.offsetLeft + pad
-    glider.top = activeEl.offsetTop + activeEl.offsetHeight - 2
-    glider.width = Math.max(12, activeEl.offsetWidth - pad * 2)
+    glider.left = rawX + pad
+    glider.top = Math.max(0, innerH - 2) + root.scrollTop
+    glider.width = Math.max(12, btnW - pad * 2)
     glider.height = 2
   } else {
-    glider.left = activeEl.offsetLeft
-    glider.top = activeEl.offsetTop
-    glider.width = activeEl.offsetWidth
-    glider.height = activeEl.offsetHeight
+    glider.left = rawX
+    glider.top = Math.max(0, (innerH - btnH) / 2) + root.scrollTop
+    glider.width = btnW
+    glider.height = btnH
   }
   glider.visible = true
 }
 
 const gliderStyle = computed(() => ({
-  transform: `translate3d(${glider.left}px, ${glider.top}px, 0)`,
-  width: `${glider.width}px`,
-  height: `${glider.height}px`,
+  transform: `translate3d(${glider.left.toFixed(2)}px, ${glider.top.toFixed(2)}px, 0)`,
+  width: `${glider.width.toFixed(2)}px`,
+  height: `${glider.height.toFixed(2)}px`,
 }))
 
 watch(
@@ -126,6 +145,9 @@ onMounted(async () => {
     resizeObserver = new ResizeObserver(() => measure())
     resizeObserver.observe(trackEl.value)
     for (const btn of itemMap.values()) resizeObserver.observe(btn)
+  }
+  if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+    ;(document as any).fonts.ready.then(() => measure()).catch(() => {})
   }
   window.addEventListener('resize', measure)
 })

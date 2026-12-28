@@ -1,5 +1,5 @@
 <template>
-  <div class="ka-app" :class="`is-view-${activeView}`">
+  <div class="ka-app" :class="[`is-view-${activeView}`, { 'is-kbd-open': isMobileKeyboardOpen }]">
     <!-- ==================== 1. TOP NAVIGATION BAR (aigate 3-Column Symmetric Frosted Style) ==================== -->
     <header class="ka-navbar">
       <div class="ka-navbar-inner">
@@ -239,7 +239,7 @@
 
             <div ref="agentScrollEl" class="ka-agent-scroll" @click="retryModelMenuMsgId && (retryModelMenuMsgId = '')">
               <div class="ka-agent-column">
-                <!-- Empty State (Vertically Centered) -->
+                <!-- Empty State (Vertically Centered + Quick Starter Capsules) -->
                 <div v-if="!activeAgentSession || !activeAgentSession.messages?.length" class="ka-agent-hero">
                   <img src="/logo.png" alt="小恐龙 Agent" class="ka-hero-avatar" />
                   <h1>{{ agentDisplayName(agentEngine) }}</h1>
@@ -250,6 +250,18 @@
                         : `已连接本机 ${agentDisplayName(agentEngine)}，原生支持联网、Skills、MCP 与本地创作联动。`
                     }}
                   </p>
+                  <div class="ka-hero-starters">
+                    <button
+                      v-for="starter in agentHeroStarters"
+                      :key="starter.label"
+                      type="button"
+                      class="ka-hero-starter-pill"
+                      @click="applyHeroStarter(starter.prompt)"
+                    >
+                      <Icon :icon="starter.icon" width="13.5" height="13.5" />
+                      <span>{{ starter.label }}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <!-- Left / Right Conversation Stream -->
@@ -2838,25 +2850,23 @@
               </div>
             </div>
 
-            <div class="ka-search-row">
+            <div class="ka-search-row is-prompt-toolbar">
               <div class="ka-search-input-wrap">
-                <Icon icon="lucide:search" width="15" height="15" style="color: var(--st-text-3)" />
+                <Icon icon="lucide:search" width="15" height="15" style="color: var(--st-text-3); flex-shrink: 0" />
                 <input v-model="filters.keyword" type="search" placeholder="搜索灵感橱窗标题或风格标签…" />
                 <button v-if="hasFilters" type="button" class="ka-link" @click="clearFilters">清除</button>
               </div>
 
-              <div style="display: flex; align-items: center; gap: 8px">
-                <CustomSelect
-                  v-if="categories.length"
-                  v-model="filters.category"
-                  :options="promptCategoryOptions"
-                  variant="field"
-                  placeholder="全部分类"
-                  search-placeholder="筛选分类…"
-                  :min-menu-width="190"
-                  style="width: 176px"
-                />
-              </div>
+              <CustomSelect
+                v-if="categories.length"
+                v-model="filters.category"
+                :options="promptCategoryOptions"
+                variant="compact"
+                placeholder="全部分类"
+                search-placeholder="筛选分类…"
+                :min-menu-width="180"
+                class="ka-prompt-cat-select"
+              />
             </div>
 
             <div class="ka-chip-row">
@@ -2924,20 +2934,23 @@
         <!-- ---------- PAGE 5: 作品归档 (Capsule Media Switcher + Custom Sort Select) ---------- -->
         <section v-else key="gallery" ref="stageScrollEl" class="ka-hub-page">
           <div class="ka-hub-inner">
-            <div class="ka-search-row">
-              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+            <div class="ka-gallery-toolbar">
+              <div class="ka-gallery-tabs-wrap">
                 <SegmentedTabs
                   :model-value="galleryMediaType"
                   :options="galleryMediaTabOptions"
                   variant="capsule"
                   size="sm"
+                  :block="windowWidth <= 820"
                   aria-label="作品筛选"
                   @update:model-value="setGalleryMediaType($event)"
                 />
+              </div>
 
-                <div class="ka-search-input-wrap" style="height: 36px; min-width: 220px">
-                  <Icon icon="lucide:search" width="14" height="14" style="color: var(--st-text-3)" />
-                  <input v-model="galleryKeyword" type="search" placeholder="搜索文件名或模型…" />
+              <div class="ka-gallery-controls-row">
+                <div class="ka-search-input-wrap ka-gallery-search">
+                  <Icon icon="lucide:search" width="14" height="14" style="color: var(--st-text-3); flex-shrink: 0" />
+                  <input v-model="galleryKeyword" type="search" placeholder="搜索作品或模型…" />
                 </div>
 
                 <CustomSelect
@@ -2946,14 +2959,19 @@
                   variant="compact"
                   :searchable="false"
                   :min-menu-width="150"
+                  class="ka-gallery-sort-select"
                   @update:model-value="resetGallery(1)"
                 />
-              </div>
 
-              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-                <button type="button" class="ka-btn sm" @click="toggleGalleryPage">{{ galleryPageSelected ? '取消全选' : '全选本页' }}</button>
-                <button v-if="gallerySelectionCount" type="button" class="ka-btn sm primary" :disabled="galleryActionBusy" @click="downloadGalleryArchive">打包 ZIP ({{ gallerySelectionCount }})</button>
-                <button v-if="gallerySelectionCount" type="button" class="ka-btn sm danger" :disabled="galleryActionBusy" @click="runGalleryAction('delete')">删除 ({{ gallerySelectionCount }})</button>
+                <button type="button" class="ka-btn sm" @click="toggleGalleryPage">
+                  {{ galleryPageSelected ? '取消全选' : (windowWidth <= 520 ? '全选' : '全选本页') }}
+                </button>
+                <button v-if="gallerySelectionCount" type="button" class="ka-btn sm primary" :disabled="galleryActionBusy" @click="downloadGalleryArchive">
+                  打包 ({{ gallerySelectionCount }})
+                </button>
+                <button v-if="gallerySelectionCount" type="button" class="ka-btn sm danger" :disabled="galleryActionBusy" @click="runGalleryAction('delete')">
+                  删除 ({{ gallerySelectionCount }})
+                </button>
                 <button v-if="runtimeMode === 'local'" type="button" class="ka-btn sm" @click="openStorageFolder">打开目录</button>
               </div>
             </div>
@@ -3218,23 +3236,22 @@
                     <Icon icon="lucide:wand-sparkles" width="14" height="14" />
                     <span>{{ selectedImage.references?.length ? `复用提示词 + 原参考图 (${selectedImage.references.length})` : '复用提示词与参数' }}</span>
                   </button>
-                  <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                    <button type="button" class="ka-btn" style="flex: 1" @click="sendAssetToImage(selectedImage, { append: false, syncPrompt: true })">
+                  <div class="ka-lightbox-actions-grid">
+                    <button type="button" class="ka-btn" @click="sendAssetToImage(selectedImage, { append: false, syncPrompt: true })">
                       <Icon icon="lucide:image-plus" width="14" height="14" />设为参考图
                     </button>
                     <button
                       v-if="inputImages.length > 0 && inputImages.length < MAX_INPUT_IMAGES"
                       type="button"
                       class="ka-btn"
-                      style="flex: 1"
                       @click="sendAssetToImage(selectedImage, { append: true, syncPrompt: false })"
                     >
                       <Icon icon="lucide:plus" width="14" height="14" />追加参考
                     </button>
-                    <button type="button" class="ka-btn" style="flex: 1" @click="sendAssetToVideo(selectedImage)">
+                    <button type="button" class="ka-btn" @click="sendAssetToVideo(selectedImage)">
                       <Icon icon="lucide:clapperboard" width="14" height="14" />首帧转视频
                     </button>
-                    <button type="button" class="ka-btn" style="flex: 1" @click="openCanvasForAsset(selectedImage); closeImageViewer()">
+                    <button type="button" class="ka-btn" @click="openCanvasForAsset(selectedImage); closeImageViewer()">
                       <Icon icon="lucide:paintbrush" width="14" height="14" />画布精修
                     </button>
                   </div>
@@ -4345,10 +4362,66 @@ const promptCategoryOptions = computed<SelectOption[]>(() => [
   ...categories.value.map((c) => ({ value: c, label: c })),
 ])
 
-// Progressive Image Loading & Balanced Horizontal Masonry + Batch Slot Engine
+// Progressive Image Loading, Mobile VisualViewport Keyboard Engine & Balanced Masonry
 const windowWidth = ref<number>(typeof window !== 'undefined' ? window.innerWidth : 1440)
+const isMobileKeyboardOpen = ref<boolean>(false)
+let mobileBaselineHeight = typeof window !== 'undefined' ? window.innerHeight : 844
+let lastTrackedWidth = typeof window !== 'undefined' ? window.innerWidth : 1440
+
+function isEditableTarget(el: Element | null): boolean {
+  if (!el || !(el instanceof HTMLElement)) return false
+  if (el.isContentEditable) return true
+  if (el.tagName === 'TEXTAREA') return !(el as HTMLTextAreaElement).readOnly && !(el as HTMLTextAreaElement).disabled
+  if (el.tagName === 'INPUT') {
+    const t = ((el as HTMLInputElement).type || 'text').toLowerCase()
+    const nonText = ['button', 'checkbox', 'radio', 'range', 'file', 'submit', 'reset', 'color']
+    return !nonText.includes(t) && !(el as HTMLInputElement).readOnly && !(el as HTMLInputElement).disabled
+  }
+  return false
+}
+
+function syncVisualViewport() {
+  if (typeof window === 'undefined') return
+  const w = window.innerWidth
+  windowWidth.value = w
+  const vv = window.visualViewport
+  const vh = vv ? vv.height : window.innerHeight
+  const vt = vv ? Math.max(0, vv.offsetTop) : 0
+
+  if (Math.abs(w - lastTrackedWidth) > 48) {
+    lastTrackedWidth = w
+    mobileBaselineHeight = Math.max(window.innerHeight, vh)
+  }
+
+  const editableFocused = isEditableTarget(document.activeElement)
+  if (!editableFocused && vh > mobileBaselineHeight - 40) {
+    mobileBaselineHeight = Math.max(mobileBaselineHeight, window.innerHeight, vh)
+  }
+
+  document.documentElement.style.setProperty('--ka-vvh', `${Math.round(vh)}px`)
+  document.documentElement.style.setProperty('--ka-vvt', `${Math.round(vt)}px`)
+
+  const kbdActive = w <= 820 && editableFocused && (mobileBaselineHeight - vh > 110 || (window.innerHeight - vh > 110))
+  const prevKbd = isMobileKeyboardOpen.value
+  isMobileKeyboardOpen.value = kbdActive
+
+  if (w <= 820 && activeView.value === 'agent' && !connectionOpen.value && !canvasComposerOpen.value && !selectedImage.value) {
+    if (window.scrollY > 0) {
+      window.scrollTo(0, 0)
+    }
+    if (kbdActive && !prevKbd && isNearBottom()) {
+      requestAnimationFrame(() => scrollAgentToBottom(false))
+    }
+  }
+}
+
 function onWindowResize() {
-  windowWidth.value = window.innerWidth
+  syncVisualViewport()
+}
+
+function onGlobalFocusChange() {
+  window.setTimeout(syncVisualViewport, 40)
+  window.setTimeout(syncVisualViewport, 220)
 }
 const loadedImgUrls = reactive(new Set<string>())
 const brokenAssetIds = reactive(new Set<string>())
@@ -8043,12 +8116,34 @@ function onAgentDrop(event: DragEvent) {
   if (dropped.length) void uploadAndAttachAgentFiles(dropped)
 }
 
+const agentHeroStarters = [
+  { label: '3D 盲盒小恐龙', icon: 'lucide:sparkles', prompt: '请调用生图工具生成一张 3D 毛绒潮玩盲盒风格的小恐龙角色设定图，柔和摄影棚布光，高清细节' },
+  { label: '电影感运镜短片', icon: 'lucide:clapperboard', prompt: '请帮我设计一段电影感雨夜赛博街头的 5 秒一镜到底运镜提示词，并调用视频工具生成' },
+  { label: '循环 GIF 表情包', icon: 'lucide:film', prompt: '请使用 gpt-image-2.6 生成一张可爱小恐龙开心挥手的循环 GIF 动图（output_format="gif"）' },
+  { label: '扩写专业提示词', icon: 'lucide:wand-sparkles', prompt: '请帮我将以下简单想法扩写为专业中英双语 AI 生图与视频运镜提示词方案：' },
+]
+
+function applyHeroStarter(promptText: string) {
+  agentDraft.value = promptText
+  void nextTick(() => {
+    resizeAgentComposer()
+    const el = agentInputEl.value
+    if (el) {
+      el.focus()
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    }
+  })
+}
+
 function resizeAgentComposer() {
   const el = agentInputEl.value
   if (!el) return
+  const stickBottom = isNearBottom()
   const isMobile = typeof window !== 'undefined' && window.innerWidth <= 820
-  const minH = isMobile ? 24 : 28
-  const maxH = isMobile ? 116 : 150
+  const minH = isMobile ? 26 : 28
+  const maxH = isMobile ? 120 : 150
+  const prevH = el.offsetHeight
   if (!agentDraft.value) {
     el.style.height = `${minH}px`
     el.style.overflowY = 'hidden'
@@ -8058,6 +8153,9 @@ function resizeAgentComposer() {
   const nextH = Math.min(maxH, Math.max(minH, el.scrollHeight))
   el.style.height = `${nextH}px`
   el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden'
+  if (stickBottom && nextH !== prevH) {
+    requestAnimationFrame(() => scrollAgentToBottom(false))
+  }
 }
 
 function attachAgentAsset(asset: Record<string, any>) {
@@ -9509,6 +9607,8 @@ function toggleColorTheme() {
   colorTheme.value = colorTheme.value === 'dark' ? 'light' : 'dark'
   document.documentElement.dataset.theme = colorTheme.value
   document.documentElement.style.colorScheme = colorTheme.value
+  const tc = document.querySelector('meta[name="theme-color"]')
+  if (tc) tc.setAttribute('content', colorTheme.value === 'light' ? '#ffffff' : '#171719')
   try { window.localStorage.setItem(themeStorageKey, colorTheme.value) } catch {}
 }
 
@@ -9584,9 +9684,14 @@ function bindObserver() {
 }
 
 onMounted(async () => {
+  syncVisualViewport()
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('paste', onPasteImages)
   window.addEventListener('resize', onWindowResize, { passive: true })
+  window.addEventListener('focusin', onGlobalFocusChange, { passive: true })
+  window.addEventListener('focusout', onGlobalFocusChange, { passive: true })
+  window.visualViewport?.addEventListener('resize', syncVisualViewport, { passive: true })
+  window.visualViewport?.addEventListener('scroll', syncVisualViewport, { passive: true })
   elapsedTickTimer = setInterval(() => {
     if (isImageJobRunning.value && startedAt.value > 0) {
       elapsed.value = Math.max(0, Math.round((Date.now() - startedAt.value) / 1000))
@@ -9627,6 +9732,10 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('paste', onPasteImages)
   window.removeEventListener('resize', onWindowResize)
+  window.removeEventListener('focusin', onGlobalFocusChange)
+  window.removeEventListener('focusout', onGlobalFocusChange)
+  window.visualViewport?.removeEventListener('resize', syncVisualViewport)
+  window.visualViewport?.removeEventListener('scroll', syncVisualViewport)
   observer?.disconnect()
   stopAgentStreamClient()
   if (elapsedTickTimer) clearInterval(elapsedTickTimer)

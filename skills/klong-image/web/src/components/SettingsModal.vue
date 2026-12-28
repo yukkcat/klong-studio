@@ -240,12 +240,12 @@
               </p>
             </div>
 
-            <div class="ka-net-card">
+            <div class="ka-net-section">
               <div class="ka-net-block">
                 <div class="ka-net-head">
                   <div class="ka-net-title">
                     <strong>请求超时上限</strong>
-                    <small>单次生图、视频或长思考的最大等待时长</small>
+                    <small>单次生图、视频或长思考的最大等待时长（默认 10 分钟）</small>
                   </div>
                   <label class="ka-unit-capsule" title="自定义分钟数 (1-30)">
                     <input
@@ -663,7 +663,7 @@ const modalTabOptions = computed(() => [
 
 const timeoutOptions = [
   { value: 300, label: '5 分钟' },
-  { value: 600, label: '10 分钟 (默认)' },
+  { value: 600, label: '10 分钟' },
   { value: 900, label: '15 分钟' },
   { value: 1200, label: '20 分钟' },
 ]
