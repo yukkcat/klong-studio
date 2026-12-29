@@ -56,7 +56,17 @@
           <aside class="ka-agent-sidebar" :class="{ collapsed: !agentSidebarOpen }" aria-label="历史对话侧栏">
             <div class="ka-sidebar-inner">
               <div class="ka-sidebar-head">
-                <span class="ka-sidebar-title">对话记录</span>
+                <span class="ka-sidebar-title-wrap">
+                  <span class="ka-sidebar-title">对话记录</span>
+                  <Icon
+                    v-if="loadingAgentSessions"
+                    icon="lucide:loader-circle"
+                    class="spin ka-sidebar-head-spin"
+                    width="12.5"
+                    height="12.5"
+                    aria-label="正在同步对话记录"
+                  />
+                </span>
                 <div style="display: inline-flex; align-items: center; gap: 4px">
                   <button type="button" class="ka-icon-btn" title="新对话" @click="startNewAgentSession">
                     <Icon icon="lucide:plus" width="15" height="15" />
@@ -68,7 +78,14 @@
               </div>
 
               <div class="ka-sidebar-list">
-                <div v-if="!agentSessions.length" class="ka-sidebar-empty">
+                <div v-if="!initialSessionsLoaded && !agentSessions.length" class="ka-sidebar-skeleton-wrap" aria-live="polite">
+                  <div class="ka-session-skeleton"><span style="width: 74%"></span></div>
+                  <div class="ka-session-skeleton"><span style="width: 56%"></span></div>
+                  <div class="ka-session-skeleton"><span style="width: 84%"></span></div>
+                  <div class="ka-sidebar-loading-hint">正在读取对话记录…</div>
+                </div>
+
+                <div v-else-if="!agentSessions.length" class="ka-sidebar-empty">
                   暂无历史对话
                 </div>
 
@@ -76,10 +93,22 @@
                   v-for="sess in agentSessions"
                   :key="sess.id"
                   class="ka-session-item"
-                  :class="{ active: activeAgentSession?.id === sess.id, 'is-pinned': Boolean(sess.pinned) }"
+                  :class="{
+                    active: (loadingSessionId || activeAgentSession?.id) === sess.id,
+                    'is-pinned': Boolean(sess.pinned),
+                    'is-loading': loadingSessionId === sess.id,
+                  }"
                   @click="renamingSessionId !== sess.id && openAgentSession(sess.id)"
                 >
-                  <span v-if="sess.status === 'running'" class="ka-status-dot" style="flex-shrink: 0"></span>
+                  <Icon
+                    v-if="loadingSessionId === sess.id"
+                    icon="lucide:loader-circle"
+                    class="spin"
+                    width="12.5"
+                    height="12.5"
+                    style="flex-shrink: 0; color: var(--st-text-2)"
+                  />
+                  <span v-else-if="sess.status === 'running'" class="ka-status-dot" style="flex-shrink: 0"></span>
                   <Icon
                     v-else-if="sess.pinned"
                     icon="lucide:pin"
@@ -158,8 +187,14 @@
 
             <div ref="agentScrollEl" class="ka-agent-scroll" @click="onAgentScrollBlankClick($event)">
               <div class="ka-agent-column">
+                <!-- Loading State when Switching to a Historical Session -->
+                <div v-if="loadingSessionId && activeAgentSession?.id !== loadingSessionId" class="ka-session-loading-pane" aria-live="polite">
+                  <Icon icon="lucide:loader-circle" class="spin" width="22" height="22" />
+                  <span>正在加载对话内容…</span>
+                </div>
+
                 <!-- Empty State (Vertically Centered + Quick Starter Capsules) -->
-                <div v-if="!activeAgentSession || !activeAgentSession.messages?.length" class="ka-agent-hero">
+                <div v-else-if="!activeAgentSession || !activeAgentSession.messages?.length" class="ka-agent-hero">
                   <img src="/logo.png" alt="小恐龙 Agent" class="ka-hero-avatar" />
                   <h1>{{ agentDisplayName(agentEngine) }}</h1>
                   <p>
@@ -1846,6 +1881,11 @@
                 </div>
               </template>
 
+              <div v-else-if="!job && (loadingBoardAssets || loadingJobHistory)" class="ka-stage-placeholder is-loading" aria-live="polite">
+                <Icon icon="lucide:loader-circle" class="spin" width="22" height="22" />
+                <span>正在读取近期作品…</span>
+              </div>
+
               <div v-else-if="!job" class="ka-stage-placeholder">
                 <Icon icon="lucide:image" width="24" height="24" />
                 <span>暂无近期画作，在左侧输入提示词后点击「立即生成」开始创作</span>
@@ -3118,7 +3158,12 @@
               </article>
             </div>
 
-            <div v-else-if="!loadingGallery" style="padding: 64px 20px; text-align: center; color: var(--st-text-3); font-size: 13px">
+            <div v-else-if="loadingGallery" class="ka-stage-placeholder is-loading" style="min-height: 240px" aria-live="polite">
+              <Icon icon="lucide:loader-circle" class="spin" width="22" height="22" />
+              <span>正在加载作品库…</span>
+            </div>
+
+            <div v-else style="padding: 64px 20px; text-align: center; color: var(--st-text-3); font-size: 13px">
               {{ galleryMediaType === 'starred' ? '当前暂无星标收藏作品' : '当前暂无作品记录' }}
             </div>
 
@@ -3782,6 +3827,12 @@ const agentEngineStorageKey = 'klong-studio-agent-engine-v1'
 const cliModelsStorageKey = 'klong-studio-cli-models-v1'
 const agentEffortStorageKey = 'klong-studio-agent-effort-v1'
 const agentSessions = ref<Array<Record<string, any>>>([])
+const loadingAgentSessions = ref(true)
+const initialSessionsLoaded = ref(false)
+const loadingSessionId = ref('')
+const loadingBoardAssets = ref(true)
+const loadingJobHistory = ref(true)
+let openSessionReqSeq = 0
 const activeAgentSession = ref<Record<string, any> | null>(null)
 const agentRuntimes = ref<AgentRuntimeInfo[]>([
   { id: 'api', name: '小恐龙 Agent', badge: '内置联网', available: true, description: '内置多模态与联网检索助手' },
@@ -6434,9 +6485,19 @@ async function reloadActiveRuntime() {
   studioRuntime?.dispose()
   studioRuntime = null
   runtimePromise = null
+  loadingAgentSessions.value = true
+  loadingBoardAssets.value = true
+  loadingJobHistory.value = true
   await getRuntime()
-  await Promise.all([loadSettings(), loadStorage(), loadCatalog(), refreshAllCliRuntimes()])
-  await Promise.all([loadJobHistory(true), loadAgentSessions(), loadBoardAssets()])
+  await Promise.all([
+    loadAgentSessions(),
+    loadSettings(),
+    loadJobHistory(true),
+    loadBoardAssets(),
+    refreshAllCliRuntimes(),
+  ])
+  void loadCatalog().then(() => syncSelectedModels())
+  void loadStorage()
 }
 
 async function connectLocalBridge() {
@@ -6608,12 +6669,16 @@ async function toggleStarAsset(asset: Record<string, any>) {
 }
 
 async function loadBoardAssets() {
+  loadingBoardAssets.value = true
   try {
     const globalPage = await api('/api/gallery?offset=0&limit=72&sort=created_desc&media_type=all&project_id=all')
     const items: GalleryItem[] = Array.isArray(globalPage?.items) ? globalPage.items : []
     boardAssets.value = items
     allMediaAssets.value = items
-  } catch {}
+  } catch {
+  } finally {
+    loadingBoardAssets.value = false
+  }
 }
 
 // Settings
@@ -8412,33 +8477,58 @@ function sendJobToVideo(targetJob: Record<string, any>) {
 }
 
 // Agent Actions
-async function loadAgentSessions() {
-  try {
-    const data = await api('/api/agent/sessions')
-    agentSessions.value = data.sessions || []
-    if (data.setup_prompts && typeof data.setup_prompts === 'object') {
-      Object.assign(agentSetupPrompts, data.setup_prompts)
-    }
-    if (Array.isArray(data.runtimes) && data.runtimes.length) {
-      agentRuntimes.value = data.runtimes
-      try {
-        const savedEngine = window.localStorage.getItem(agentEngineStorageKey) || ''
-        if (['codex', 'claude', 'agy'].includes(savedEngine)) {
-          const found = agentRuntimes.value.find((r) => r.id === savedEngine && r.available)
-          if (found) agentEngine.value = savedEngine as AgentEngineId
-        }
-      } catch {}
-      if (agentEngine.value !== 'api') {
-        const cur = agentRuntimes.value.find((r) => r.id === agentEngine.value)
-        if (!cur?.available) agentEngine.value = 'api'
+function applyLoadedRuntimes(runtimes: AgentRuntimeInfo[], setupPrompts?: Record<string, string>) {
+  if (setupPrompts && typeof setupPrompts === 'object') {
+    Object.assign(agentSetupPrompts, setupPrompts)
+  }
+  if (Array.isArray(runtimes) && runtimes.length) {
+    agentRuntimes.value = runtimes
+    try {
+      const savedEngine = window.localStorage.getItem(agentEngineStorageKey) || ''
+      if (['codex', 'claude', 'agy'].includes(savedEngine)) {
+        const found = agentRuntimes.value.find((r) => r.id === savedEngine && r.available)
+        if (found) agentEngine.value = savedEngine as AgentEngineId
       }
+    } catch {}
+    if (agentEngine.value !== 'api') {
+      const cur = agentRuntimes.value.find((r) => r.id === agentEngine.value)
+      if (!cur?.available) agentEngine.value = 'api'
     }
-    syncSelectedModels()
-    syncCliModelAndEffort(agentEngine.value)
+  }
+  syncSelectedModels()
+  syncCliModelAndEffort(agentEngine.value)
+}
+
+async function hydrateCliRuntimesSilently() {
+  try {
+    const data = await api('/api/agent/runtimes')
+    if (Array.isArray(data?.runtimes)) {
+      applyLoadedRuntimes(data.runtimes, data.setup_prompts)
+    }
   } catch {}
 }
 
+async function loadAgentSessions() {
+  loadingAgentSessions.value = true
+  try {
+    const data = await api('/api/agent/sessions')
+    agentSessions.value = data.sessions || []
+    applyLoadedRuntimes(data.runtimes || [], data.setup_prompts)
+    if (data.runtimes_pending) {
+      window.setTimeout(() => {
+        void hydrateCliRuntimesSilently()
+      }, 350)
+    }
+  } catch {
+  } finally {
+    loadingAgentSessions.value = false
+    initialSessionsLoaded.value = true
+  }
+}
+
 function startNewAgentSession() {
+  openSessionReqSeq += 1
+  loadingSessionId.value = ''
   stopAgentStreamClient()
   resetStreamSmoothBuffer()
   sendingAgent.value = false
@@ -9091,6 +9181,14 @@ async function stopAgentTurn() {
 }
 
 async function openAgentSession(sessionId: string) {
+  if (activeAgentSession.value?.id === sessionId && !loadingSessionId.value) {
+    if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+      agentSidebarOpen.value = false
+    }
+    return
+  }
+  const reqSeq = ++openSessionReqSeq
+  loadingSessionId.value = sessionId
   try {
     stopAgentStreamClient()
     resetStreamSmoothBuffer()
@@ -9101,6 +9199,7 @@ async function openAgentSession(sessionId: string) {
       agentSidebarOpen.value = false
     }
     const sess = await api(`/api/agent/sessions/${sessionId}`)
+    if (reqSeq !== openSessionReqSeq) return
     activeAgentSession.value = sess
     if (sess?.engine === 'api') {
       agentEngine.value = 'api'
@@ -9120,7 +9219,9 @@ async function openAgentSession(sessionId: string) {
     void nextTick(() => scrollAgentToBottom(false))
     if (sess.status === 'running') void subscribeToAgentSession(sessionId)
   } catch (error: any) {
-    showToast('error', error.message)
+    if (reqSeq === openSessionReqSeq) showToast('error', error.message)
+  } finally {
+    if (reqSeq === openSessionReqSeq) loadingSessionId.value = ''
   }
 }
 
@@ -9657,6 +9758,7 @@ function upsertJobHistory(value: Job) {
 }
 
 async function loadJobHistory(silent = false) {
+  loadingJobHistory.value = true
   try {
     const data = await api('/api/jobs?limit=50')
     jobHistory.value = data.items || []
@@ -9665,6 +9767,8 @@ async function loadJobHistory(silent = false) {
     }
   } catch (error: any) {
     if (!silent) showToast('error', error.message)
+  } finally {
+    loadingJobHistory.value = false
   }
 }
 
@@ -10164,19 +10268,27 @@ onMounted(async () => {
     }
   }, 1000)
   await getRuntime()
-  await Promise.all([loadSettings(), loadStorage(), loadCatalog()])
-  void syncSavedConnectionsInBackground()
-  await Promise.all([loadJobHistory(true), loadAgentSessions(), loadBoardAssets()])
-  await loadLibrary()
-  await resetPrompts()
-  await nextTick()
   observer = new IntersectionObserver(
     (entries) => {
       if (entries.some((e) => e.isIntersecting) && activeView.value === 'prompts') void loadNextPage()
     },
     { rootMargin: '500px 0px' },
   )
-  bindObserver()
+  // Critical UI Wave 1: unblock sidebar sessions & active key/model state immediately in parallel
+  const criticalSessions = loadAgentSessions()
+  const criticalSettings = loadSettings().then(() => {
+    void syncSavedConnectionsInBackground()
+  })
+  const backgroundPrompts = (async () => {
+    await loadLibrary()
+    await resetPrompts()
+    await nextTick()
+    bindObserver()
+  })()
+  void loadCatalog().then(() => syncSelectedModels())
+  void loadStorage()
+  await Promise.all([criticalSessions, criticalSettings, loadJobHistory(true), loadBoardAssets()])
+  void backgroundPrompts
   try {
     const cached = JSON.parse(window.localStorage.getItem(updateCacheKey) || '{}')
     if (cached.latestVersion && cached.checkedAt && Date.now() - Number(cached.checkedAt) < updateCacheMaxAge) {

@@ -925,7 +925,12 @@ class BrowserRuntime implements StudioRuntime {
     group_ratios: Record<string, number>
     models: CatalogModelEntry[]
   }>()
+  private readonly catalogInFlightBySite = new Map<string, Promise<any>>()
+  private readonly catalogFailCooldownBySite = new Map<string, number>()
   private presetsCache?: { fetched_at: number; items: HydratedPreset[] }
+  private presetsInFlight?: Promise<HydratedPreset[]>
+  private sessionCleanupPromise?: Promise<void>
+  private jobCleanupPromise?: Promise<void>
   private readonly objectUrls = new Map<string, string>()
   private readonly activeJobs = new Set<string>()
   private readonly agentAborters = new Map<string, AbortController>()
@@ -1006,9 +1011,9 @@ class BrowserRuntime implements StudioRuntime {
         if (!database.objectStoreNames.contains('agent_sessions')) database.createObjectStore('agent_sessions', { keyPath: 'id' })
       },
     })
-    await this.failInterruptedJobs()
+    this.sessionCleanupPromise = this.failInterruptedSessions().catch(() => {})
+    this.jobCleanupPromise = this.failInterruptedJobs().catch(() => {})
     void navigator.storage?.persist?.().catch(() => false)
-    await this.catalogSnapshot(false).catch(() => null)
     return this
   }
 
@@ -1111,79 +1116,102 @@ class BrowserRuntime implements StudioRuntime {
     if (cached && !force && Date.now() - cached.fetched_at < 3600_000) {
       return { ...cached, video_specs: BUILTIN_VIDEO_SPECS }
     }
-    try {
-      const resp = await fetch(`${baseUrl}/api/pricing`, { credentials: 'omit', headers: { Accept: 'application/json' } })
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-      const raw = await resp.json()
-      const groups: Record<string, string> = {}
-      if (plainRecord(raw?.usable_group)) {
-        for (const [k, v] of Object.entries(raw.usable_group)) {
-          if (k && k.toLowerCase() !== 'auto') groups[k.trim()] = String(v || '').trim()
-        }
-      }
-      const group_ratios: Record<string, number> = {}
-      if (plainRecord(raw?.group_ratio)) {
-        for (const [k, v] of Object.entries(raw.group_ratio)) {
-          const num = Number(v)
-          if (k && Number.isFinite(num)) group_ratios[k.trim()] = num
-        }
-      }
-      const models: CatalogModelEntry[] = []
-      for (const item of Array.isArray(raw?.data) ? raw.data : []) {
-        if (!plainRecord(item) || !item.model_name) continue
-        const id = String(item.model_name).trim()
-        const tags = String(item.tags || '').split(/[,，/]+/).map((s) => s.trim()).filter(Boolean)
-        const endpoints = Array.isArray(item.supported_endpoint_types) ? item.supported_endpoint_types.map((s: any) => String(s).toLowerCase()) : []
-        const enableGroups = Array.isArray(item.enable_groups) ? item.enable_groups.map((s: any) => String(s).trim()).filter(Boolean) : []
-        for (const g of enableGroups) if (!(g in groups)) groups[g] = ''
-        const desc = String(item.description || '').trim()
-        const lowerId = id.toLowerCase()
-        const textOnly = desc.includes('仅支持文本') || (lowerId.startsWith('gpt-') && !lowerId.startsWith('gpt-image-') && !endpoints.includes('image-generation'))
-        const isVideo = tags.some((t) => t.includes('视频')) || enableGroups.some((g) => g.includes('视频')) || classifyModelKind(id) === 'video'
-        const isImage = !isVideo && !textOnly && (tags.some((t) => t.includes('画图')) || endpoints.includes('image-generation') || classifyModelKind(id) === 'image')
-        const kind = isVideo ? 'video' : isImage ? 'image' : 'chat'
-        const forceOpenai = desc.toLowerCase().includes('仅支持 openai') || lowerId.includes('banana')
-        const protocol = isVideo
-          ? 'openai-video'
-          : isImage
-            ? (!forceOpenai && lowerId.startsWith('gemini-') ? 'gemini' : 'openai')
-            : (endpoints.includes('anthropic') && !endpoints.includes('openai') ? 'anthropic' : 'openai')
-        const variants = Array.isArray(item.billing_plugin_variants)
-          ? item.billing_plugin_variants
-              .filter((v: any) => plainRecord(v) && v.billing_expr)
-              .slice(0, 4)
-              .map((v: any) => ({
-                plugin_key: String(v.plugin_key || '').trim(),
-                plugin_name: String(v.plugin_name || '').trim(),
-                billing_mode: String(v.billing_mode || '').trim(),
-                billing_expr: String(v.billing_expr || '').trim(),
-              }))
-          : undefined
-        models.push({
-          id,
-          kind,
-          protocol,
-          groups: enableGroups,
-          endpoints,
-          tags,
-          description: String(item.description || '').trim(),
-          quota_type: Number(item.quota_type || 0),
-          model_price: Number(item.model_price || 0),
-          model_ratio: Number(item.model_ratio || 0),
-          completion_ratio: Number(item.completion_ratio || 0),
-          billing_mode: String(item.billing_mode || '').trim(),
-          billing_expr: String(item.billing_expr || '').trim(),
-          ...(variants?.length ? { billing_plugin_variants: variants } : {}),
-          ...(isVideo ? { video_spec: videoModelSpec(id) } : {}),
-        })
-      }
-      updateDynamicModelCatalog(models)
-      const entry = { base_url: baseUrl, fetched_at: Date.now(), groups, group_ratios, models }
-      this.catalogCacheBySite.set(baseUrl, entry)
-      return { ...entry, video_specs: BUILTIN_VIDEO_SPECS }
-    } catch {
-      return fallbackCatalog()
+    const failTs = this.catalogFailCooldownBySite.get(baseUrl) || 0
+    if (!force && failTs && Date.now() - failTs < 180_000) {
+      return cached ? { ...cached, video_specs: BUILTIN_VIDEO_SPECS } : fallbackCatalog()
     }
+    const inflight = !force ? this.catalogInFlightBySite.get(baseUrl) : undefined
+    if (inflight) return inflight
+
+    const runFetch = (async () => {
+      const ctrl = new AbortController()
+      const timer = window.setTimeout(() => ctrl.abort(), 4000)
+      try {
+        const resp = await fetch(`${baseUrl}/api/pricing`, {
+          credentials: 'omit',
+          headers: { Accept: 'application/json' },
+          signal: ctrl.signal,
+        })
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+        const raw = await resp.json()
+        const groups: Record<string, string> = {}
+        if (plainRecord(raw?.usable_group)) {
+          for (const [k, v] of Object.entries(raw.usable_group)) {
+            if (k && k.toLowerCase() !== 'auto') groups[k.trim()] = String(v || '').trim()
+          }
+        }
+        const group_ratios: Record<string, number> = {}
+        if (plainRecord(raw?.group_ratio)) {
+          for (const [k, v] of Object.entries(raw.group_ratio)) {
+            const num = Number(v)
+            if (k && Number.isFinite(num)) group_ratios[k.trim()] = num
+          }
+        }
+        const models: CatalogModelEntry[] = []
+        for (const item of Array.isArray(raw?.data) ? raw.data : []) {
+          if (!plainRecord(item) || !item.model_name) continue
+          const id = String(item.model_name).trim()
+          const tags = String(item.tags || '').split(/[,，/]+/).map((s) => s.trim()).filter(Boolean)
+          const endpoints = Array.isArray(item.supported_endpoint_types) ? item.supported_endpoint_types.map((s: any) => String(s).toLowerCase()) : []
+          const enableGroups = Array.isArray(item.enable_groups) ? item.enable_groups.map((s: any) => String(s).trim()).filter(Boolean) : []
+          for (const g of enableGroups) if (!(g in groups)) groups[g] = ''
+          const desc = String(item.description || '').trim()
+          const lowerId = id.toLowerCase()
+          const textOnly = desc.includes('仅支持文本') || (lowerId.startsWith('gpt-') && !lowerId.startsWith('gpt-image-') && !endpoints.includes('image-generation'))
+          const isVideo = tags.some((t) => t.includes('视频')) || enableGroups.some((g) => g.includes('视频')) || classifyModelKind(id) === 'video'
+          const isImage = !isVideo && !textOnly && (tags.some((t) => t.includes('画图')) || endpoints.includes('image-generation') || classifyModelKind(id) === 'image')
+          const kind = isVideo ? 'video' : isImage ? 'image' : 'chat'
+          const forceOpenai = desc.toLowerCase().includes('仅支持 openai') || lowerId.includes('banana')
+          const protocol = isVideo
+            ? 'openai-video'
+            : isImage
+              ? (!forceOpenai && lowerId.startsWith('gemini-') ? 'gemini' : 'openai')
+              : (endpoints.includes('anthropic') && !endpoints.includes('openai') ? 'anthropic' : 'openai')
+          const variants = Array.isArray(item.billing_plugin_variants)
+            ? item.billing_plugin_variants
+                .filter((v: any) => plainRecord(v) && v.billing_expr)
+                .slice(0, 4)
+                .map((v: any) => ({
+                  plugin_key: String(v.plugin_key || '').trim(),
+                  plugin_name: String(v.plugin_name || '').trim(),
+                  billing_mode: String(v.billing_mode || '').trim(),
+                  billing_expr: String(v.billing_expr || '').trim(),
+                }))
+            : undefined
+          models.push({
+            id,
+            kind,
+            protocol,
+            groups: enableGroups,
+            endpoints,
+            tags,
+            description: String(item.description || '').trim(),
+            quota_type: Number(item.quota_type || 0),
+            model_price: Number(item.model_price || 0),
+            model_ratio: Number(item.model_ratio || 0),
+            completion_ratio: Number(item.completion_ratio || 0),
+            billing_mode: String(item.billing_mode || '').trim(),
+            billing_expr: String(item.billing_expr || '').trim(),
+            ...(variants?.length ? { billing_plugin_variants: variants } : {}),
+            ...(isVideo ? { video_spec: videoModelSpec(id) } : {}),
+          })
+        }
+        updateDynamicModelCatalog(models)
+        const entry = { base_url: baseUrl, fetched_at: Date.now(), groups, group_ratios, models }
+        this.catalogCacheBySite.set(baseUrl, entry)
+        this.catalogFailCooldownBySite.delete(baseUrl)
+        return { ...entry, video_specs: BUILTIN_VIDEO_SPECS }
+      } catch {
+        this.catalogFailCooldownBySite.set(baseUrl, Date.now())
+        return cached ? { ...cached, video_specs: BUILTIN_VIDEO_SPECS } : fallbackCatalog()
+      } finally {
+        window.clearTimeout(timer)
+        this.catalogInFlightBySite.delete(baseUrl)
+      }
+    })()
+
+    this.catalogInFlightBySite.set(baseUrl, runFetch)
+    return runFetch
   }
 
   async archive(payload: Record<string, unknown>) {
@@ -1287,86 +1315,130 @@ class BrowserRuntime implements StudioRuntime {
     if (!force && this.presetsCache && Date.now() - this.presetsCache.fetched_at < 900_000) {
       return this.presetsCache.items
     }
-    let rawPresets: ServerPresetEntry[] = []
-    try {
-      const res = await fetch('/api/presets', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } })
-      if (res.ok && (res.headers.get('Content-Type') || '').toLowerCase().includes('json')) {
-        const body = await res.json()
-        if (Array.isArray(body?.presets)) {
-          rawPresets = body.presets
-            .filter((p: any) => plainRecord(p) && p.id && p.proxy_base && isPresetProxyUrl(p.proxy_base))
-            .map((p: any) => ({
-              id: String(p.id).trim(),
-              name: String(p.name || '服务端预设').trim(),
-              proxy_base: String(p.proxy_base).trim().replace(/\/+$/, ''),
-              display_url: String(p.display_url || `${DEFAULT_BASE_URL} (服务端安全托管)`).trim(),
-              allowed_models: Array.isArray(p.allowed_models) ? p.allowed_models.map((m: any) => String(m || '').trim()).filter(Boolean) : [],
-              max_concurrency: Math.max(1, Math.min(8, Number(p.max_concurrency) || 1)),
-            }))
-        }
-      }
-    } catch {}
-
-    if (!rawPresets.length) {
-      this.presetsCache = { fetched_at: Date.now(), items: [] }
-      return []
-    }
-
-    await this.catalogSnapshot(false).catch(() => null)
-    const persistedMap = (!force ? (await this.db.get('settings', 'preset-models-v2') as Record<string, any> | undefined) : undefined) || {}
-    const nextPersisted: Record<string, any> = {}
-
-    const hydrated = await Promise.all(rawPresets.map(async (preset) => {
-      const sig = `${preset.id}|${preset.proxy_base}|${preset.allowed_models.join(',')}`
-      const cached = persistedMap[sig]
-      if (!force && cached && typeof cached.ts === 'number' && Date.now() - cached.ts < 900_000 && Array.isArray(cached.all_models) && cached.all_models.length) {
-        nextPersisted[sig] = cached
-        return {
-          ...preset,
-          default_model: cached.default_model || cached.models?.[0] || cached.video_models?.[0] || cached.chat_models?.[0] || DEFAULT_MODEL,
-          models: cached.models || [],
-          video_models: cached.video_models || [],
-          chat_models: cached.chat_models || [],
-          all_models: cached.all_models || [],
-          detected_groups: cached.detected_groups || [],
-          models_synced_at: cached.models_synced_at || nowIso(),
-        } as HydratedPreset
-      }
+    if (!force) {
       try {
-        const bundle = await this.fetchModelsBundle(preset.proxy_base, '__PRESET__', preset.allowed_models)
-        const syncedAt = nowIso()
-        const defModel = bundle.image_models[0] || bundle.video_models[0] || bundle.chat_models[0] || bundle.all_models[0] || DEFAULT_MODEL
-        const snapEntry = {
-          ts: Date.now(),
-          default_model: defModel,
-          models: bundle.image_models,
-          video_models: bundle.video_models,
-          chat_models: bundle.chat_models,
-          all_models: bundle.all_models,
-          detected_groups: bundle.detected_groups,
-          models_synced_at: syncedAt,
+        if (window.sessionStorage.getItem('klong-no-server-presets-v1') === '1') {
+          this.presetsCache = { fetched_at: Date.now(), items: [] }
+          return []
         }
-        nextPersisted[sig] = snapEntry
-        return { ...preset, ...snapEntry } as HydratedPreset
-      } catch {
-        const fallbackModels = preset.allowed_models.filter((m) => !m.includes('*'))
-        const bundle = partitionModels(fallbackModels)
-        return {
-          ...preset,
-          default_model: bundle.image_models[0] || bundle.video_models[0] || bundle.chat_models[0] || DEFAULT_MODEL,
-          models: bundle.image_models,
-          video_models: bundle.video_models,
-          chat_models: bundle.chat_models,
-          all_models: bundle.all_models,
-          detected_groups: bundle.detected_groups,
-          models_synced_at: '',
-        } as HydratedPreset
-      }
-    }))
+      } catch {}
+    }
+    if (!force && this.presetsInFlight) return this.presetsInFlight
 
-    await this.db.put('settings', nextPersisted, 'preset-models-v2').catch(() => null)
-    this.presetsCache = { fetched_at: Date.now(), items: hydrated }
-    return hydrated
+    const run = (async () => {
+      let rawPresets: ServerPresetEntry[] = []
+      let nonJsonEndpoint = false
+      const ctrl = new AbortController()
+      const timer = window.setTimeout(() => ctrl.abort(), 3000)
+      try {
+        const res = await fetch('/api/presets', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+          signal: ctrl.signal,
+        })
+        const ctype = (res.headers.get('Content-Type') || '').toLowerCase()
+        if (res.ok && ctype.includes('json')) {
+          const body = await res.json()
+          if (Array.isArray(body?.presets)) {
+            rawPresets = body.presets
+              .filter((p: any) => plainRecord(p) && p.id && p.proxy_base && isPresetProxyUrl(p.proxy_base))
+              .map((p: any) => ({
+                id: String(p.id).trim(),
+                name: String(p.name || '服务端预设').trim(),
+                proxy_base: String(p.proxy_base).trim().replace(/\/+$/, ''),
+                display_url: String(p.display_url || `${DEFAULT_BASE_URL} (服务端安全托管)`).trim(),
+                allowed_models: Array.isArray(p.allowed_models) ? p.allowed_models.map((m: any) => String(m || '').trim()).filter(Boolean) : [],
+                max_concurrency: Math.max(1, Math.min(8, Number(p.max_concurrency) || 1)),
+              }))
+          }
+        } else if (res.status === 404 || (res.ok && ctype.includes('text/html'))) {
+          nonJsonEndpoint = true
+        }
+      } catch {
+      } finally {
+        window.clearTimeout(timer)
+      }
+
+      if (!rawPresets.length) {
+        if (nonJsonEndpoint) {
+          try { window.sessionStorage.setItem('klong-no-server-presets-v1', '1') } catch {}
+        }
+        this.presetsCache = { fetched_at: Date.now(), items: [] }
+        return []
+      }
+      try { window.sessionStorage.removeItem('klong-no-server-presets-v1') } catch {}
+
+      void this.catalogSnapshot(false).catch(() => null)
+      const persistedMap = (!force ? (await this.db.get('settings', 'preset-models-v2') as Record<string, any> | undefined) : undefined) || {}
+      const nextPersisted: Record<string, any> = {}
+      let needsBackgroundRefresh = false
+
+      const hydrated = await Promise.all(rawPresets.map(async (preset) => {
+        const sig = `${preset.id}|${preset.proxy_base}|${preset.allowed_models.join(',')}`
+        const cached = persistedMap[sig]
+        if (!force && cached && Array.isArray(cached.all_models) && cached.all_models.length) {
+          nextPersisted[sig] = cached
+          if (typeof cached.ts !== 'number' || Date.now() - cached.ts >= 900_000) {
+            needsBackgroundRefresh = true
+          }
+          return {
+            ...preset,
+            default_model: cached.default_model || cached.models?.[0] || cached.video_models?.[0] || cached.chat_models?.[0] || DEFAULT_MODEL,
+            models: cached.models || [],
+            video_models: cached.video_models || [],
+            chat_models: cached.chat_models || [],
+            all_models: cached.all_models || [],
+            detected_groups: cached.detected_groups || [],
+            models_synced_at: cached.models_synced_at || nowIso(),
+          } as HydratedPreset
+        }
+        try {
+          const bundle = await this.fetchModelsBundle(preset.proxy_base, '__PRESET__', preset.allowed_models)
+          const syncedAt = nowIso()
+          const defModel = bundle.image_models[0] || bundle.video_models[0] || bundle.chat_models[0] || bundle.all_models[0] || DEFAULT_MODEL
+          const snapEntry = {
+            ts: Date.now(),
+            default_model: defModel,
+            models: bundle.image_models,
+            video_models: bundle.video_models,
+            chat_models: bundle.chat_models,
+            all_models: bundle.all_models,
+            detected_groups: bundle.detected_groups,
+            models_synced_at: syncedAt,
+          }
+          nextPersisted[sig] = snapEntry
+          return { ...preset, ...snapEntry } as HydratedPreset
+        } catch {
+          const fallbackModels = preset.allowed_models.filter((m) => !m.includes('*'))
+          const bundle = partitionModels(fallbackModels)
+          return {
+            ...preset,
+            default_model: bundle.image_models[0] || bundle.video_models[0] || bundle.chat_models[0] || DEFAULT_MODEL,
+            models: bundle.image_models,
+            video_models: bundle.video_models,
+            chat_models: bundle.chat_models,
+            all_models: bundle.all_models,
+            detected_groups: bundle.detected_groups,
+            models_synced_at: '',
+          } as HydratedPreset
+        }
+      }))
+
+      await this.db.put('settings', nextPersisted, 'preset-models-v2').catch(() => null)
+      this.presetsCache = { fetched_at: Date.now(), items: hydrated }
+      if (needsBackgroundRefresh) {
+        void this.loadServerPresets(true).catch(() => [])
+      }
+      return hydrated
+    })()
+
+    this.presetsInFlight = run
+    try {
+      return await run
+    } finally {
+      if (this.presetsInFlight === run) this.presetsInFlight = undefined
+    }
   }
 
   private async setKeyringOptions(payload: Record<string, any>) {
@@ -1377,7 +1449,7 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async settingsSnapshot() {
-    await this.catalogSnapshot(false).catch(() => null)
+    void this.catalogSnapshot(false).catch(() => null)
     const stored = (await this.db.getAll('connections') as StoredConnection[])
       .sort((left, right) => left.created_at.localeCompare(right.created_at))
 
@@ -2217,7 +2289,9 @@ class BrowserRuntime implements StudioRuntime {
       this.activeJobs.add(String(rJob.id))
       void this.resumeRemoteAsyncJob(rJob).finally(() => this.activeJobs.delete(String(rJob.id)))
     }
+  }
 
+  private async failInterruptedSessions() {
     const sessions = await this.db.getAll('agent_sessions') as Array<Record<string, any>>
     const staleSessions = sessions.filter((s) => (
       ['running', 'awaiting_approval'].includes(String(s.status || ''))
@@ -2317,6 +2391,7 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async jobHistory(params: URLSearchParams) {
+    if (this.jobCleanupPromise) await this.jobCleanupPromise
     const limit = Math.min(100, Math.max(1, Number(params.get('limit') || 50)))
     const mediaType = String(params.get('media_type') || 'all')
     const projectId = String(params.get('project_id') || 'all')
@@ -2333,6 +2408,7 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async getJob(jobId: string) {
+    if (this.jobCleanupPromise) await this.jobCleanupPromise
     const job = await this.db.get('jobs', jobId) as Record<string, any> | undefined
     if (!job) throw new Error('任务不存在')
     return this.hydrateJob(job)
@@ -4727,6 +4803,7 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async agentSessions() {
+    if (this.sessionCleanupPromise) await this.sessionCleanupPromise
     const dbSessions = await this.db.getAll('agent_sessions') as Array<Record<string, any>>
     const byId = new Map<string, Record<string, any>>()
     for (const s of dbSessions) byId.set(String(s.id), s)
@@ -4755,6 +4832,7 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async getAgentSession(sessionId: string) {
+    if (this.sessionCleanupPromise) await this.sessionCleanupPromise
     const live = this.liveAgentSessions.get(sessionId)
     if (live) return JSON.parse(JSON.stringify(live))
     const session = await this.db.get('agent_sessions', sessionId)
@@ -6507,15 +6585,21 @@ export async function createStudioRuntime(token: string): Promise<StudioRuntime>
   if (token && token !== '__KLONG_TOKEN__') return new LocalRuntime(token, '')
   const savedBridge = getSavedLocalBridge()
   if (savedBridge) {
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => ctrl.abort(), 1200)
     try {
       const check = await fetch(`${savedBridge.url}/api/agent/runtimes`, {
         headers: { 'X-Klong-Token': savedBridge.token },
         cache: 'no-store',
+        signal: ctrl.signal,
       })
       if (check.ok) {
         return new LocalRuntime(savedBridge.token, savedBridge.url)
       }
-    } catch {}
+    } catch {
+    } finally {
+      window.clearTimeout(timer)
+    }
   }
   return new BrowserRuntime().initialize()
 }

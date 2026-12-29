@@ -1263,7 +1263,7 @@ def detect_cli_agents(
     now_ts = time.time()
     if not force and cache_key in _CLI_DETECT_CACHE:
         cached_at, cached_list = _CLI_DETECT_CACHE[cache_key]
-        if now_ts - cached_at < 20.0:
+        if now_ts - cached_at < 300.0:
             return json.loads(json.dumps(cached_list))
 
     setup_prompts = build_ai_setup_prompts(output_dir)
@@ -1753,6 +1753,39 @@ class AgentManager:
     def list_runtimes(self, *, force: bool = False) -> list[dict[str, Any]]:
         return detect_cli_agents(self.cli_agent_paths(), force=force, output_dir=self.output_dir)
 
+    def _list_runtimes_fast(self) -> tuple[list[dict[str, Any]], bool]:
+        custom = {str(k): str(v or "").strip() for k, v in (self.cli_agent_paths() or {}).items()}
+        out_key = str(self.output_dir.resolve()) if self.output_dir else ""
+        cache_key = json.dumps({"custom": custom, "out": out_key}, sort_keys=True)
+        cached = _CLI_DETECT_CACHE.get(cache_key)
+        if cached is not None:
+            cached_at, cached_list = cached
+            if time.time() - cached_at >= 300.0:
+                threading.Thread(target=self.list_runtimes, kwargs={"force": True}, daemon=True).start()
+            return json.loads(json.dumps(cached_list)), False
+        threading.Thread(target=self.list_runtimes, kwargs={"force": False}, daemon=True).start()
+        setup_prompts = build_ai_setup_prompts(self.output_dir)
+        fallback = [
+            {
+                "id": "api",
+                "name": "小恐龙 Agent",
+                "badge": "内置联网",
+                "available": True,
+                "binary": "",
+                "version": "",
+                "custom_path": "",
+                "install_cmd": "",
+                "can_auto_install": False,
+                "desktop_note": "",
+                "description": "工作台内置智能体，自带免配置联网搜索、读网页、检索提示词库与生图/视频工具调度",
+                "default_model": "",
+                "default_effort": "auto",
+                "models": [],
+                "ai_setup_prompt": setup_prompts["all"],
+            }
+        ]
+        return fallback, True
+
     def setup_prompts(self) -> dict[str, str]:
         return build_ai_setup_prompts(self.output_dir)
 
@@ -1786,9 +1819,11 @@ class AgentManager:
                 }
                 for s in ordered
             ]
+        runtimes, runtimes_pending = self._list_runtimes_fast()
         return {
             "sessions": summaries,
-            "runtimes": self.list_runtimes(force=False),
+            "runtimes": runtimes,
+            "runtimes_pending": runtimes_pending,
             "setup_prompts": self.setup_prompts(),
         }
 

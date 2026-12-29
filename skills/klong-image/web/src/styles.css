@@ -1175,11 +1175,76 @@ html[data-theme="light"] .ka-keyring-pill:hover {
   flex-shrink: 0;
 }
 
+.ka-sidebar-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
 .ka-sidebar-title {
   font-size: 13px;
   font-weight: 650;
   letter-spacing: -0.012em;
   color: var(--st-text);
+}
+
+.ka-sidebar-head-spin {
+  color: var(--st-text-3);
+  flex-shrink: 0;
+}
+
+.ka-sidebar-skeleton-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 4px 12px;
+}
+
+.ka-session-skeleton {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--st-capsule-track) 55%, transparent);
+  display: flex;
+  align-items: center;
+}
+
+.ka-session-skeleton > span {
+  display: block;
+  height: 11px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--st-border-strong) 45%, transparent) 0%,
+    color-mix(in srgb, var(--st-text-3) 34%, transparent) 50%,
+    color-mix(in srgb, var(--st-border-strong) 45%, transparent) 100%
+  );
+  background-size: 200% 100%;
+  animation: ka-shimmer-slide 1.35s ease-in-out infinite;
+}
+
+@keyframes ka-shimmer-slide {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.ka-sidebar-loading-hint {
+  margin-top: 4px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--st-text-3);
+}
+
+.ka-session-loading-pane {
+  flex: 1;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--st-text-3);
+  font-size: 13px;
 }
 
 .ka-sidebar-list {
