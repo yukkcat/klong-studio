@@ -1366,8 +1366,8 @@ html[data-theme="light"] .ka-keyring-pill:hover {
 .ka-chat-stream {
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding-bottom: 12px;
+  gap: 16px;
+  padding-bottom: 10px;
 }
 
 .ka-msg-row.is-user {
@@ -1433,7 +1433,7 @@ html[data-theme="light"] .ka-keyring-pill:hover {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 7px;
 }
 
 .ka-agent-meta {
@@ -5018,7 +5018,18 @@ html[data-theme="light"] .ka-ratio-tile.active {
     font-size: 16px !important;
   }
 
-  /* Native Mobile VisualViewport Lock on Agent Chat (Keyboard Resizes Chat Container Instead of Pushing Page Off-Screen) */
+  /* Native Mobile VisualViewport Lock on Agent Chat (Locks document scroll + continuous geometry handoff with OS keyboard) */
+  html:has(.ka-app.is-view-agent),
+  html:has(.ka-app.is-view-agent) body,
+  html:has(.ka-app.is-view-agent) #app {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
+
   .ka-app.is-view-agent {
     position: fixed;
     left: 0;
@@ -5050,12 +5061,8 @@ html[data-theme="light"] .ka-ratio-tile.active {
   }
 
   .ka-app.is-view-agent .ka-main {
-    padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
-    transition: padding-bottom 180ms var(--st-ease-out);
-  }
-
-  .ka-app.is-view-agent.is-kbd-open .ka-main {
-    padding-bottom: 0 !important;
+    padding-bottom: var(--ka-agent-bottom-pad, calc(58px + env(safe-area-inset-bottom, 0px)));
+    transition: none !important;
   }
 
   /* Native iOS Translucent Top Navigation Bar (aigate 48px Slim Row) */
@@ -5194,10 +5201,9 @@ html[data-theme="light"] .ka-ratio-tile.active {
     -webkit-backdrop-filter: saturate(180%) blur(24px);
     border-top: 0.5px solid rgba(255, 255, 255, 0.10);
     user-select: none;
-    transition: transform 200ms var(--st-ease-out), opacity 160ms ease;
+    transition: opacity 120ms linear;
   }
   .ka-app.is-kbd-open .ios-tabbar {
-    transform: translate3d(0, 105%, 0);
     opacity: 0;
     pointer-events: none;
   }
@@ -5318,7 +5324,7 @@ html[data-theme="light"] .ka-ratio-tile.active {
     flex-shrink: 0;
   }
   .ka-composer-dock {
-    padding: 4px 10px 10px !important;
+    padding: 4px 10px 8px !important;
   }
   .ka-app.is-kbd-open .ka-composer-dock {
     padding: 4px 10px 8px !important;
@@ -6363,32 +6369,70 @@ html[data-theme="light"] .ka-ratio-tile.active {
 .ka-msg-toolbar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 6px;
+  flex-wrap: nowrap;
+  gap: 3px;
+  margin-top: 1px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
 }
 
 .ka-msg-toolbar.is-user-toolbar {
   justify-content: flex-end;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s ease;
-}
-
-.ka-msg-row.is-user:hover .ka-msg-toolbar.is-user-toolbar,
-.ka-msg-row.is-user:focus-within .ka-msg-toolbar.is-user-toolbar {
-  opacity: 1;
-  pointer-events: auto;
 }
 
 .ka-msg-toolbar.is-assistant-toolbar {
   justify-content: flex-start;
-  padding-top: 2px;
+  margin-left: -4px;
+}
+
+.ka-msg-toolbar.is-pinned-visible,
+.ka-msg-row:hover .ka-msg-toolbar,
+.ka-msg-row:focus-within .ka-msg-toolbar {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ka-msg-icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--st-text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+.ka-msg-icon-btn:hover:not(:disabled),
+.ka-msg-icon-btn.is-active {
+  background: var(--st-inset);
+  border-color: var(--st-border);
+  color: var(--st-text);
+}
+.ka-msg-icon-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+.ka-msg-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ka-msg-icon-btn.is-copied {
+  color: #22c55e;
+}
+.ka-msg-icon-btn.is-danger:hover:not(:disabled) {
+  color: var(--st-danger);
+  border-color: rgba(248, 113, 113, 0.28);
+  background: var(--st-danger-soft);
 }
 
 .ka-msg-act-btn {
   height: 26px;
-  padding: 0 10px;
+  padding: 0 9px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
@@ -6398,6 +6442,7 @@ html[data-theme="light"] .ka-ratio-tile.active {
   display: inline-flex;
   align-items: center;
   gap: 4.5px;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
@@ -6427,6 +6472,22 @@ html[data-theme="light"] .ka-ratio-tile.active {
   color: var(--st-danger);
   border-color: rgba(248, 113, 113, 0.28);
   background: var(--st-danger-soft);
+}
+
+@media (max-width: 820px) {
+  .ka-msg-toolbar {
+    display: none;
+    margin-top: 2px;
+    gap: 4px;
+  }
+  .ka-msg-toolbar.is-pinned-visible {
+    display: flex;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ka-user-bubble {
+    cursor: pointer;
+  }
 }
 
 .ka-user-edit-card {
@@ -6469,33 +6530,117 @@ html[data-theme="light"] .ka-ratio-tile.active {
   gap: 8px;
 }
 
-.ka-retry-model-wrap {
-  position: relative;
-  display: inline-flex;
-}
-
-.ka-retry-model-popover {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 0;
-  z-index: 32;
-  width: 248px;
-  max-height: 270px;
-  border-radius: 13px;
+.ka-msg-more-popover {
+  position: fixed;
+  z-index: 295;
+  width: 212px;
+  max-height: 290px;
+  border-radius: 15px;
   border: 1px solid var(--st-border-strong);
   background: var(--st-popover, var(--st-card));
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   box-shadow: var(--st-shadow-float);
   padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
+}
+.ka-msg-more-popover.is-models-view {
+  width: 252px;
+}
+.ka-msg-more-popover.is-mobile-sheet {
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  top: auto !important;
+  width: 100% !important;
+  max-height: min(68dvh, calc(var(--ka-vvh, 100dvh) - 24px));
+  border-radius: 22px 22px 0 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  padding: 8px 12px calc(12px + max(8px, env(safe-area-inset-bottom, 0px)));
+  z-index: 295;
+}
+
+.ka-msg-more-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ka-msg-more-item {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--st-text-2);
+  font-size: 12.5px;
+  font-weight: 530;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.ka-msg-more-popover.is-mobile-sheet .ka-msg-more-item {
+  min-height: 42px;
+  font-size: 13.5px;
+  border-radius: 12px;
+}
+.ka-msg-more-item:hover:not(:disabled) {
+  background: var(--st-inset);
+  color: var(--st-text);
+}
+.ka-msg-more-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.ka-msg-more-item.is-danger {
+  color: var(--st-danger);
+}
+.ka-msg-more-item.is-danger:hover:not(:disabled) {
+  background: var(--st-danger-soft);
+  color: var(--st-danger);
+}
+
+.ka-more-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--st-border);
+}
+
+.ka-more-back-btn {
+  height: 24px;
+  padding: 0 8px 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--st-border);
+  background: var(--st-inset);
+  color: var(--st-text-2);
+  font-size: 11px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+.ka-more-back-btn:hover {
+  color: var(--st-text);
+  border-color: var(--st-border-strong);
 }
 
 .ka-retry-model-head {
   padding: 4px 8px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 620;
   color: var(--st-text-3);
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .ka-retry-model-list {
@@ -6620,7 +6765,6 @@ html[data-theme="light"] .ka-ratio-tile.active {
 }
 
 @media (hover: none) {
-  .ka-msg-toolbar.is-user-toolbar,
   .ka-session-actions {
     opacity: 1;
     pointer-events: auto;

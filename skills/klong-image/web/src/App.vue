@@ -156,7 +156,7 @@
               </button>
             </div>
 
-            <div ref="agentScrollEl" class="ka-agent-scroll" @click="retryModelMenuMsgId && (retryModelMenuMsgId = '')">
+            <div ref="agentScrollEl" class="ka-agent-scroll" @click="onAgentScrollBlankClick($event)">
               <div class="ka-agent-column">
                 <!-- Empty State (Vertically Centered + Quick Starter Capsules) -->
                 <div v-if="!activeAgentSession || !activeAgentSession.messages?.length" class="ka-agent-hero">
@@ -250,45 +250,48 @@
                             />
                           </template>
                         </div>
-                        <div class="ka-user-bubble">{{ msg.content }}</div>
-                        <div class="ka-msg-toolbar is-user-toolbar">
+                        <div class="ka-user-bubble" @click="onTapMessageBubble(msg.id)">{{ msg.content }}</div>
+                        <div
+                          class="ka-msg-toolbar is-user-toolbar"
+                          :class="{ 'is-pinned-visible': activeTappedMsgId === msg.id }"
+                        >
                           <button
                             type="button"
-                            class="ka-msg-act-btn"
-                            title="编辑此条消息并重新生成后续回复"
-                            @click="startEditUserMessage(msg)"
+                            class="ka-msg-icon-btn"
+                            title="编辑并重发"
+                            aria-label="编辑并重发"
+                            @click.stop="startEditUserMessage(msg)"
                           >
-                            <Icon icon="lucide:pencil" width="12" height="12" />
-                            <span>编辑</span>
+                            <Icon icon="lucide:pencil" width="13" height="13" />
                           </button>
                           <button
                             type="button"
-                            class="ka-msg-act-btn"
-                            title="撤回此轮发送并将文字与附图退回底部输入框"
-                            @click="retractUserMessage(msg)"
+                            class="ka-msg-icon-btn"
+                            title="撤回至输入框"
+                            aria-label="撤回至输入框"
+                            @click.stop="retractUserMessage(msg)"
                           >
-                            <Icon icon="lucide:corner-up-left" width="12" height="12" />
-                            <span>撤回</span>
+                            <Icon icon="lucide:corner-up-left" width="13.5" height="13.5" />
                           </button>
                           <button
                             type="button"
-                            class="ka-msg-act-btn"
+                            class="ka-msg-icon-btn"
                             :class="{ 'is-copied': copiedChatMsgId === msg.id }"
-                            title="复制文本"
-                            @click="copyChatMessageText(msg)"
+                            :title="copiedChatMsgId === msg.id ? '已复制' : '复制文本'"
+                            aria-label="复制文本"
+                            @click.stop="copyChatMessageText(msg)"
                           >
-                            <Icon :icon="copiedChatMsgId === msg.id ? 'lucide:check' : 'lucide:copy'" width="12" height="12" />
-                            <span>{{ copiedChatMsgId === msg.id ? '已复制' : '复制' }}</span>
+                            <Icon :icon="copiedChatMsgId === msg.id ? 'lucide:check' : 'lucide:copy'" width="13" height="13" />
                           </button>
                           <button
                             type="button"
-                            class="ka-msg-act-btn is-danger"
+                            class="ka-msg-icon-btn is-danger"
                             :disabled="isAgentRunning"
-                            title="删除本轮提问与对应回复"
-                            @click="deleteChatMessage(msg, true)"
+                            title="删除本轮问答"
+                            aria-label="删除本轮问答"
+                            @click.stop="deleteChatMessage(msg, true)"
                           >
-                            <Icon icon="lucide:trash-2" width="12" height="12" />
-                            <span>删除</span>
+                            <Icon icon="lucide:trash-2" width="13" height="13" />
                           </button>
                         </div>
                       </template>
@@ -300,7 +303,7 @@
                         <img src="/logo.png" alt="小恐龙 Agent" />
                       </div>
 
-                      <div class="ka-agent-body">
+                      <div class="ka-agent-body" @click="onTapAssistantBody(msg.id, $event)">
                         <div class="ka-agent-meta">
                           <span class="ka-agent-name">{{ agentDisplayName(msg.engine) }}</span>
                           <span v-if="cleanMsgModelLabel(msg.model)" class="ka-msg-model">{{ cleanMsgModelLabel(msg.model) }}</span>
@@ -590,118 +593,58 @@
                           </template>
                         </div>
 
-                        <!-- Assistant Turn Action Toolbar (Regenerate, Switch-Model Retry, Continue, Copy, Branch, Delete) -->
-                        <div v-if="msg.status !== 'streaming'" class="ka-msg-toolbar is-assistant-toolbar">
-                          <button
-                            type="button"
-                            class="ka-msg-act-btn"
-                            :disabled="isAgentRunning"
-                            title="使用当前模型重新生成本轮回复"
-                            @click="regenerateAssistantMessage(msg)"
-                          >
-                            <Icon icon="lucide:refresh-cw" width="12" height="12" />
-                            <span>重新生成</span>
-                          </button>
-
-                          <div v-if="retryModelOptions.length > 1" class="ka-retry-model-wrap">
-                            <button
-                              type="button"
-                              class="ka-msg-act-btn"
-                              :class="{ 'is-highlight': Boolean(msg.is_error || retryModelMenuMsgId === msg.id) }"
-                              :disabled="isAgentRunning"
-                              title="切换其他模型重跑本轮（适合 429 繁忙或效果对比）"
-                              @click.stop="toggleRetryModelMenu(msg.id, $event)"
-                            >
-                              <Icon icon="lucide:chevrons-up-down" width="12" height="12" />
-                              <span>{{ msg.is_error ? '换模型重试' : '换模型' }}</span>
-                            </button>
-                            <Teleport to="body">
-                              <template v-if="retryModelMenuMsgId === msg.id">
-                                <div
-                                  v-if="windowWidth <= 820"
-                                  class="ka-select-backdrop"
-                                  @click="retryModelMenuMsgId = ''"
-                                ></div>
-                                <div
-                                  class="ka-retry-model-popover"
-                                  :class="{ 'is-mobile-sheet': windowWidth <= 820 }"
-                                  :style="windowWidth <= 820 ? undefined : retryMenuFloatingStyle"
-                                  @click.stop
-                                >
-                                  <div class="ka-retry-model-head">
-                                    <span>选择模型重跑此轮</span>
-                                    <button
-                                      v-if="windowWidth <= 820"
-                                      type="button"
-                                      class="ka-icon-btn ka-xs-icon"
-                                      aria-label="关闭"
-                                      @click="retryModelMenuMsgId = ''"
-                                    >
-                                      <Icon icon="lucide:x" width="14" height="14" />
-                                    </button>
-                                  </div>
-                                  <div class="ka-retry-model-list">
-                                    <button
-                                      v-for="opt in retryModelOptions"
-                                      :key="String(opt.value)"
-                                      type="button"
-                                      class="ka-retry-model-item"
-                                      :class="{ active: opt.label === cleanMsgModelLabel(msg.model) }"
-                                      @click="regenerateWithModelOption(msg, opt)"
-                                    >
-                                      <span class="ka-retry-model-name">{{ opt.label }}</span>
-                                      <small v-if="opt.group" class="ka-retry-model-group">{{ opt.group }}</small>
-                                    </button>
-                                  </div>
-                                </div>
-                              </template>
-                            </Teleport>
-                          </div>
-
-                          <button
-                            v-if="!msg.is_error && (msg.stopped || msg.content)"
-                            type="button"
-                            class="ka-msg-act-btn"
-                            :class="{ 'is-highlight': Boolean(msg.stopped) }"
-                            :disabled="isAgentRunning"
-                            title="紧接末尾中断或结尾处无缝继续往下生成"
-                            @click="continueAssistantMessage(msg)"
-                          >
-                            <Icon icon="lucide:fast-forward" width="12" height="12" />
-                            <span>继续生成</span>
-                          </button>
-
+                        <!-- Minimal Pure-Icon Assistant Toolbar (Copy, Regenerate, More Menu; Pinned on Latest Only) -->
+                        <div
+                          v-if="msg.status !== 'streaming'"
+                          class="ka-msg-toolbar is-assistant-toolbar"
+                          :class="{
+                            'is-pinned-visible': msg.id === latestAssistantMsgId || retryModelMenuMsgId === msg.id || activeTappedMsgId === msg.id,
+                          }"
+                        >
                           <button
                             v-if="msg.content"
                             type="button"
-                            class="ka-msg-act-btn"
+                            class="ka-msg-icon-btn"
                             :class="{ 'is-copied': copiedChatMsgId === msg.id }"
-                            title="复制整条 Markdown 回复"
-                            @click="copyChatMessageText(msg)"
+                            :title="copiedChatMsgId === msg.id ? '已复制' : '复制回复'"
+                            aria-label="复制回复"
+                            @click.stop="copyChatMessageText(msg)"
                           >
-                            <Icon :icon="copiedChatMsgId === msg.id ? 'lucide:check' : 'lucide:copy'" width="12" height="12" />
-                            <span>{{ copiedChatMsgId === msg.id ? '已复制' : '复制' }}</span>
+                            <Icon :icon="copiedChatMsgId === msg.id ? 'lucide:check' : 'lucide:copy'" width="13.5" height="13.5" />
                           </button>
 
                           <button
                             type="button"
-                            class="ka-msg-act-btn"
-                            title="保留到此处为止的对话上下文，派生一条独立新分支对话"
-                            @click="branchFromChatMessage(msg)"
-                          >
-                            <Icon icon="lucide:git-branch" width="12" height="12" />
-                            <span>分支对话</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            class="ka-msg-act-btn is-danger"
+                            class="ka-msg-icon-btn"
                             :disabled="isAgentRunning"
-                            title="从上下文中删除此条回复（已入库的作品文件不会丢失）"
-                            @click="deleteChatMessage(msg, false)"
+                            title="重新生成"
+                            aria-label="重新生成"
+                            @click.stop="regenerateAssistantMessage(msg)"
                           >
-                            <Icon icon="lucide:trash-2" width="12" height="12" />
-                            <span>删除</span>
+                            <Icon icon="lucide:refresh-cw" width="13.5" height="13.5" />
+                          </button>
+
+                          <button
+                            v-if="msg.is_error && retryModelOptions.length > 1"
+                            type="button"
+                            class="ka-msg-act-btn is-highlight ka-msg-more-trigger"
+                            :disabled="isAgentRunning"
+                            title="切换其他模型重跑本轮"
+                            @click.stop="openMsgMoreMenu(msg.id, $event, 'models')"
+                          >
+                            <Icon icon="lucide:chevrons-up-down" width="12" height="12" />
+                            <span>换模型重试</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            class="ka-msg-icon-btn ka-msg-more-trigger"
+                            :class="{ 'is-active': retryModelMenuMsgId === msg.id && msgMoreSubView === 'actions' }"
+                            title="更多操作"
+                            aria-label="更多操作"
+                            @click.stop="openMsgMoreMenu(msg.id, $event, 'actions')"
+                          >
+                            <Icon icon="lucide:ellipsis" width="15" height="15" />
                           </button>
                         </div>
                       </div>
@@ -3190,7 +3133,7 @@
     </main>
 
     <!-- Native Frosted Capsule Glider Bottom Bar (aigate .ios-tabbar, <= 820px) -->
-    <nav class="ios-tabbar" aria-label="移动端主导航">
+    <nav ref="iosTabbarEl" class="ios-tabbar" aria-label="移动端主导航">
       <div class="ios-tabbar-inner">
         <SegmentedTabs
           :model-value="activeView"
@@ -3203,6 +3146,117 @@
         />
       </div>
     </nav>
+
+    <!-- Teleported Assistant Message Overflow Menu / Model Picker -->
+    <Teleport to="body">
+      <template v-if="activeMoreMenuMsg">
+        <div
+          v-if="windowWidth <= 820"
+          class="ka-sheet-backdrop"
+          @click="closeMsgMoreMenu"
+        ></div>
+        <div
+          ref="msgMorePopoverEl"
+          class="ka-msg-more-popover"
+          :class="{
+            'is-mobile-sheet': windowWidth <= 820,
+            'is-models-view': msgMoreSubView === 'models',
+          }"
+          :style="windowWidth <= 820 ? undefined : retryMenuFloatingStyle"
+          @click.stop
+        >
+          <div v-if="windowWidth <= 820" class="ka-sheet-handle"></div>
+
+          <template v-if="msgMoreSubView === 'actions'">
+            <div v-if="windowWidth <= 820" class="ka-retry-model-head">
+              <span>消息操作</span>
+              <button type="button" class="ka-icon-btn ka-xs-icon" aria-label="关闭" @click="closeMsgMoreMenu">
+                <Icon icon="lucide:x" width="14" height="14" />
+              </button>
+            </div>
+            <div class="ka-msg-more-list">
+              <button
+                v-if="retryModelOptions.length > 1"
+                type="button"
+                class="ka-msg-more-item"
+                :disabled="isAgentRunning"
+                @click="msgMoreSubView = 'models'; msgMoreFromActions = true"
+              >
+                <Icon icon="lucide:chevrons-up-down" width="14" height="14" />
+                <span>换模型重跑</span>
+                <Icon icon="lucide:chevron-right" width="13.5" height="13.5" style="margin-left: auto; opacity: 0.55" />
+              </button>
+              <button
+                v-if="!activeMoreMenuMsg.is_error && (activeMoreMenuMsg.stopped || activeMoreMenuMsg.content)"
+                type="button"
+                class="ka-msg-more-item"
+                :disabled="isAgentRunning"
+                @click="continueAssistantMessage(activeMoreMenuMsg); closeMsgMoreMenu()"
+              >
+                <Icon icon="lucide:fast-forward" width="14" height="14" />
+                <span>继续往下生成</span>
+              </button>
+              <button
+                type="button"
+                class="ka-msg-more-item"
+                @click="branchFromChatMessage(activeMoreMenuMsg); closeMsgMoreMenu()"
+              >
+                <Icon icon="lucide:git-branch" width="14" height="14" />
+                <span>从此处分支对话</span>
+              </button>
+              <div class="ka-more-divider"></div>
+              <button
+                type="button"
+                class="ka-msg-more-item is-danger"
+                :disabled="isAgentRunning"
+                @click="deleteChatMessage(activeMoreMenuMsg, false); closeMsgMoreMenu()"
+              >
+                <Icon icon="lucide:trash-2" width="14" height="14" />
+                <span>删除此条回复</span>
+              </button>
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="ka-retry-model-head">
+              <button
+                v-if="msgMoreFromActions"
+                type="button"
+                class="ka-more-back-btn"
+                @click="msgMoreSubView = 'actions'"
+              >
+                <Icon icon="lucide:arrow-left" width="13" height="13" />
+                <span>返回</span>
+              </button>
+              <span>选择模型重跑</span>
+              <button
+                v-if="windowWidth <= 820"
+                type="button"
+                class="ka-icon-btn ka-xs-icon"
+                style="margin-left: auto"
+                aria-label="关闭"
+                @click="closeMsgMoreMenu"
+              >
+                <Icon icon="lucide:x" width="14" height="14" />
+              </button>
+            </div>
+            <div class="ka-retry-model-list">
+              <button
+                v-for="opt in retryModelOptions"
+                :key="String(opt.value)"
+                type="button"
+                class="ka-retry-model-item"
+                :class="{ active: opt.label === cleanMsgModelLabel(activeMoreMenuMsg.model) }"
+                @click="regenerateWithModelOption(activeMoreMenuMsg, opt); closeMsgMoreMenu()"
+              >
+                <span class="ka-retry-model-name">{{ opt.label }}</span>
+                <small v-if="opt.group" class="ka-retry-model-group">{{ opt.group }}</small>
+              </button>
+            </div>
+          </template>
+        </div>
+      </template>
+    </Teleport>
 
     <!-- ==================== MODALS ==================== -->
     <SettingsModal
@@ -3538,6 +3592,8 @@ const stageScrollEl = ref<HTMLElement | null>(null)
 const imageStageCardEl = ref<HTMLElement | null>(null)
 const videoStageCardEl = ref<HTMLElement | null>(null)
 const agentScrollEl = ref<HTMLElement | null>(null)
+const iosTabbarEl = ref<HTMLElement | null>(null)
+const msgMorePopoverEl = ref<HTMLElement | null>(null)
 const agentInputEl = ref<HTMLTextAreaElement | null>(null)
 const agentFileInput = ref<HTMLInputElement | null>(null)
 const imageFileInput = ref<HTMLInputElement | null>(null)
@@ -4459,6 +4515,9 @@ const windowWidth = ref<number>(typeof window !== 'undefined' ? window.innerWidt
 const isMobileKeyboardOpen = ref<boolean>(false)
 let mobileBaselineHeight = typeof window !== 'undefined' ? window.innerHeight : 844
 let lastTrackedWidth = typeof window !== 'undefined' ? window.innerWidth : 1440
+let lastMeasuredTabbarHeight = 58
+let mobileLayoutKbdLatched = false
+let mobileKbdSettleTimer: number | null = null
 
 function isEditableTarget(el: Element | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false
@@ -4479,31 +4538,99 @@ function syncVisualViewport() {
   const vv = window.visualViewport
   const vh = vv ? vv.height : window.innerHeight
   const vt = vv ? Math.max(0, vv.offsetTop) : 0
+  const layoutH = Math.max(document.documentElement?.clientHeight || 0, window.innerHeight)
+
+  if (iosTabbarEl.value && iosTabbarEl.value.offsetHeight > 0) {
+    lastMeasuredTabbarHeight = iosTabbarEl.value.offsetHeight
+  }
 
   if (Math.abs(w - lastTrackedWidth) > 48) {
     lastTrackedWidth = w
-    mobileBaselineHeight = Math.max(window.innerHeight, vh)
+    mobileLayoutKbdLatched = false
+    if (mobileKbdSettleTimer !== null) {
+      window.clearTimeout(mobileKbdSettleTimer)
+      mobileKbdSettleTimer = null
+    }
+    mobileBaselineHeight = Math.max(layoutH, vh)
   }
 
   const editableFocused = isEditableTarget(document.activeElement)
-  if (!editableFocused && vh > mobileBaselineHeight - 40) {
-    mobileBaselineHeight = Math.max(mobileBaselineHeight, window.innerHeight, vh)
+  const visualCover = Math.max(0, layoutH - (vt + vh))
+
+  if (visualCover <= 4) {
+    if (editableFocused && mobileBaselineHeight - (vt + vh) > 110) {
+      mobileLayoutKbdLatched = true
+    }
+    if (mobileLayoutKbdLatched) {
+      if (mobileBaselineHeight - (vt + vh) <= 16) {
+        mobileLayoutKbdLatched = false
+        if (mobileKbdSettleTimer !== null) {
+          window.clearTimeout(mobileKbdSettleTimer)
+          mobileKbdSettleTimer = null
+        }
+        mobileBaselineHeight = Math.max(layoutH, vh)
+      } else if (!editableFocused) {
+        if (mobileKbdSettleTimer !== null) window.clearTimeout(mobileKbdSettleTimer)
+        mobileKbdSettleTimer = window.setTimeout(() => {
+          mobileKbdSettleTimer = null
+          if (!isEditableTarget(document.activeElement)) {
+            const curVv = window.visualViewport
+            const curVh = curVv ? curVv.height : window.innerHeight
+            const curVt = curVv ? Math.max(0, curVv.offsetTop) : 0
+            const curLayoutH = Math.max(document.documentElement?.clientHeight || 0, window.innerHeight)
+            if (Math.max(0, curLayoutH - (curVt + curVh)) <= 4) {
+              mobileLayoutKbdLatched = false
+              mobileBaselineHeight = Math.max(curLayoutH, curVh)
+              syncVisualViewport()
+            }
+          }
+        }, 450)
+      } else if (mobileKbdSettleTimer !== null) {
+        window.clearTimeout(mobileKbdSettleTimer)
+        mobileKbdSettleTimer = null
+      }
+    }
+  } else if (mobileKbdSettleTimer !== null) {
+    window.clearTimeout(mobileKbdSettleTimer)
+    mobileKbdSettleTimer = null
+  }
+
+  if (!editableFocused && !mobileLayoutKbdLatched && visualCover <= 4) {
+    mobileBaselineHeight = Math.max(layoutH, vh)
+  } else if (layoutH > mobileBaselineHeight) {
+    mobileBaselineHeight = layoutH
   }
 
   document.documentElement.style.setProperty('--ka-vvh', `${Math.round(vh)}px`)
   document.documentElement.style.setProperty('--ka-vvt', `${Math.round(vt)}px`)
 
-  const kbdActive = w <= 820 && editableFocused && (mobileBaselineHeight - vh > 110 || (window.innerHeight - vh > 110))
-  const prevKbd = isMobileKeyboardOpen.value
-  isMobileKeyboardOpen.value = kbdActive
+  if (w <= 820) {
+    const tabbarH = Math.max(54, lastMeasuredTabbarHeight)
+    let kbdOpen = false
+    let exposedTabbar = tabbarH
+    if (mobileLayoutKbdLatched && visualCover <= 4) {
+      const shrunkCover = Math.max(0, mobileBaselineHeight - (vt + vh))
+      kbdOpen = shrunkCover > 16
+      exposedTabbar = kbdOpen ? 0 : tabbarH
+    } else {
+      // Geometry-driven resizes-visual state: immune to URL-bar changes and stays true after blur until keyboard reaches tabbar
+      kbdOpen = visualCover >= Math.max(48, tabbarH - 2)
+      exposedTabbar = Math.max(0, Math.round(tabbarH - visualCover))
+    }
+    document.documentElement.style.setProperty('--ka-agent-bottom-pad', `${exposedTabbar}px`)
 
-  if (w <= 820 && activeView.value === 'agent' && !connectionOpen.value && !updaterOpen.value && !selectedImage.value) {
-    if (window.scrollY > 0) {
-      window.scrollTo(0, 0)
+    const prevKbd = isMobileKeyboardOpen.value
+    isMobileKeyboardOpen.value = kbdOpen
+
+    if (activeView.value === 'agent' && !connectionOpen.value && !updaterOpen.value && !selectedImage.value) {
+      if (kbdOpen && !prevKbd && isNearBottom()) {
+        requestAnimationFrame(() => scrollAgentToBottom(false))
+      }
     }
-    if (kbdActive && !prevKbd && isNearBottom()) {
-      requestAnimationFrame(() => scrollAgentToBottom(false))
-    }
+  } else {
+    mobileLayoutKbdLatched = false
+    isMobileKeyboardOpen.value = false
+    document.documentElement.style.removeProperty('--ka-agent-bottom-pad')
   }
 }
 
@@ -4512,8 +4639,9 @@ function onWindowResize() {
 }
 
 function onGlobalFocusChange() {
-  window.setTimeout(syncVisualViewport, 40)
-  window.setTimeout(syncVisualViewport, 220)
+  requestAnimationFrame(syncVisualViewport)
+  window.setTimeout(syncVisualViewport, 120)
+  window.setTimeout(syncVisualViewport, 320)
 }
 const loadedImgUrls = reactive(new Set<string>())
 const brokenAssetIds = reactive(new Set<string>())
@@ -8316,7 +8444,8 @@ function startNewAgentSession() {
   sendingAgent.value = false
   activeAgentSession.value = null
   editingUserMsgId.value = ''
-  retryModelMenuMsgId.value = ''
+  activeTappedMsgId.value = ''
+  closeMsgMoreMenu()
   agentAssetPickerOpen.value = false
   agentInspectorOpen.value = false
   if (typeof window !== 'undefined' && window.innerWidth <= 820) {
@@ -8428,14 +8557,15 @@ function resizeAgentComposer() {
   const maxH = isMobile ? 120 : 150
   const prevH = el.offsetHeight
   if (!agentDraft.value) {
-    el.style.height = `${minH}px`
+    if (prevH !== minH) el.style.height = `${minH}px`
     el.style.overflowY = 'hidden'
     return
   }
-  el.style.height = 'auto'
-  const nextH = Math.min(maxH, Math.max(minH, el.scrollHeight))
+  el.style.height = '0px'
+  const fullScrollH = el.scrollHeight
+  const nextH = Math.min(maxH, Math.max(minH, fullScrollH))
   el.style.height = `${nextH}px`
-  el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden'
+  el.style.overflowY = fullScrollH > maxH ? 'auto' : 'hidden'
   if (stickBottom && nextH !== prevH) {
     requestAnimationFrame(() => scrollAgentToBottom(false))
   }
@@ -8524,9 +8654,71 @@ const editingUserMsgId = ref('')
 const editingUserText = ref('')
 const editingUserAssetIds = ref<string[]>([])
 const copiedChatMsgId = ref('')
+const activeTappedMsgId = ref('')
 const retryModelMenuMsgId = ref('')
+const msgMoreSubView = ref<'actions' | 'models'>('actions')
+const msgMoreFromActions = ref(false)
 const retryMenuFloatingStyle = ref<Record<string, string>>({})
 let copiedChatMsgTimer: ReturnType<typeof setTimeout> | null = null
+
+const latestAssistantMsgId = computed<string>(() => {
+  const msgs = activeAgentSession.value?.messages
+  if (!Array.isArray(msgs) || !msgs.length) return ''
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    if (msgs[i]?.role !== 'user' && msgs[i]?.id) return String(msgs[i].id)
+  }
+  return ''
+})
+
+const activeMoreMenuMsg = computed<Record<string, any> | null>(() => {
+  const id = retryModelMenuMsgId.value
+  if (!id) return null
+  const msgs = activeAgentSession.value?.messages
+  if (!Array.isArray(msgs)) return null
+  return msgs.find((m: any) => String(m?.id) === id) || null
+})
+
+function closeMsgMoreMenu() {
+  retryModelMenuMsgId.value = ''
+  msgMoreSubView.value = 'actions'
+  msgMoreFromActions.value = false
+}
+
+function onTapMessageBubble(msgId: string) {
+  if (windowWidth.value > 820) return
+  if (window.getSelection?.()?.toString().trim()) return
+  const id = String(msgId || '')
+  activeTappedMsgId.value = activeTappedMsgId.value === id ? '' : id
+}
+
+function onTapAssistantBody(msgId: string, ev: MouseEvent) {
+  if (windowWidth.value > 820) return
+  if (window.getSelection?.()?.toString().trim()) return
+  const target = ev.target as HTMLElement | null
+  if (target?.closest('button, a, input, textarea, video, img, .ka-plan-card, .ka-think-box, .ka-tool-list, .ka-msg-toolbar, .ka-md-codehead')) {
+    return
+  }
+  const id = String(msgId || '')
+  if (id === latestAssistantMsgId.value) return
+  activeTappedMsgId.value = activeTappedMsgId.value === id ? '' : id
+}
+
+function onAgentScrollBlankClick(ev: MouseEvent) {
+  if (retryModelMenuMsgId.value) closeMsgMoreMenu()
+  const target = ev.target as HTMLElement | null
+  if (!target?.closest('.ka-user-bubble, .ka-agent-body, .ka-msg-toolbar')) {
+    activeTappedMsgId.value = ''
+  }
+}
+
+function onGlobalPointerDown(ev: PointerEvent) {
+  if (!retryModelMenuMsgId.value || windowWidth.value <= 820) return
+  const target = ev.target as HTMLElement | null
+  if (!target) return
+  if (msgMorePopoverEl.value?.contains(target)) return
+  if (target.closest('.ka-msg-more-trigger')) return
+  closeMsgMoreMenu()
+}
 
 const filteredSlashCommands = computed<SlashCommandOption[]>(() => {
   const raw = agentDraft.value
@@ -8571,24 +8763,25 @@ const retryModelOptions = computed<SelectOption[]>(() => (
   agentEngine.value === 'api' ? agentModelSelectOptions.value : cliModelSelectOptions.value
 ))
 
-function toggleRetryModelMenu(msgId: string, ev?: MouseEvent) {
-  if (retryModelMenuMsgId.value === msgId) {
-    retryModelMenuMsgId.value = ''
+function openMsgMoreMenu(msgId: string, ev?: MouseEvent, initialView: 'actions' | 'models' = 'actions') {
+  if (retryModelMenuMsgId.value === msgId && msgMoreSubView.value === initialView) {
+    closeMsgMoreMenu()
     return
   }
+  msgMoreSubView.value = initialView
+  msgMoreFromActions.value = false
   if (ev && typeof window !== 'undefined' && window.innerWidth > 820) {
     const btn = (ev.currentTarget as HTMLElement | null) || (ev.target as HTMLElement | null)
     const rect = btn?.getBoundingClientRect()
     if (rect) {
-      const menuWidth = 248
+      const menuWidth = initialView === 'models' ? 252 : 212
       const left = Math.max(10, Math.min(rect.left, window.innerWidth - menuWidth - 10))
-      if (rect.top - 16 >= 220) {
+      if (rect.top - 16 >= 230) {
         retryMenuFloatingStyle.value = {
           position: 'fixed',
           left: `${Math.round(left)}px`,
           bottom: `${Math.round(window.innerHeight - rect.top + 6)}px`,
           top: 'auto',
-          width: `${menuWidth}px`,
           zIndex: '295',
         }
       } else {
@@ -8597,7 +8790,6 @@ function toggleRetryModelMenu(msgId: string, ev?: MouseEvent) {
           left: `${Math.round(left)}px`,
           top: `${Math.round(rect.bottom + 6)}px`,
           bottom: 'auto',
-          width: `${menuWidth}px`,
           zIndex: '295',
         }
       }
@@ -8656,7 +8848,8 @@ function submitAgentTurn() {
   agentDraft.value = ''
   agentAttachedAssets.value = []
   agentAssetPickerOpen.value = false
-  retryModelMenuMsgId.value = ''
+  activeTappedMsgId.value = ''
+  closeMsgMoreMenu()
   void nextTick(() => resizeAgentComposer())
   void sendAgentMessage({ message: text, assetIds })
 }
@@ -8902,7 +9095,8 @@ async function openAgentSession(sessionId: string) {
     stopAgentStreamClient()
     resetStreamSmoothBuffer()
     editingUserMsgId.value = ''
-    retryModelMenuMsgId.value = ''
+    activeTappedMsgId.value = ''
+    closeMsgMoreMenu()
     if (typeof window !== 'undefined' && window.innerWidth <= 960) {
       agentSidebarOpen.value = false
     }
@@ -9126,7 +9320,7 @@ async function regenerateAssistantMessage(
   overrideModel?: { model: string; connectionId?: string },
 ) {
   if (isAgentRunning.value) return
-  retryModelMenuMsgId.value = ''
+  closeMsgMoreMenu()
   if (overrideModel) {
     if (agentEngine.value === 'api') {
       agentModel.value = overrideModel.model
@@ -9154,7 +9348,7 @@ function regenerateWithModelOption(msg: Record<string, any>, opt: SelectOption) 
 
 async function continueAssistantMessage(msg: Record<string, any>) {
   if (isAgentRunning.value) return
-  retryModelMenuMsgId.value = ''
+  closeMsgMoreMenu()
   await sendAgentMessage({
     message: '',
     assetIds: [],
@@ -9742,7 +9936,8 @@ async function runOneClickUpdate() {
 // Helpers
 async function switchView(view: WorkspaceView) {
   activeView.value = view
-  retryModelMenuMsgId.value = ''
+  activeTappedMsgId.value = ''
+  closeMsgMoreMenu()
   if (typeof window !== 'undefined' && view !== 'agent') {
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
@@ -9905,7 +10100,7 @@ function onKeydown(event: KeyboardEvent) {
     }
   }
   if (event.key !== 'Escape') return
-  if (retryModelMenuMsgId.value) { retryModelMenuMsgId.value = ''; return }
+  if (retryModelMenuMsgId.value) { closeMsgMoreMenu(); return }
   if (confirmation.value) resolveConfirmation(false)
   else if (updaterOpen.value) updaterOpen.value = false
   else if (connectionOpen.value) closeConnection()
@@ -9953,6 +10148,7 @@ function bindObserver() {
 onMounted(async () => {
   syncVisualViewport()
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('pointerdown', onGlobalPointerDown)
   window.addEventListener('paste', onPasteImages)
   window.addEventListener('resize', onWindowResize, { passive: true })
   window.addEventListener('focusin', onGlobalFocusChange, { passive: true })
@@ -9997,12 +10193,17 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('pointerdown', onGlobalPointerDown)
   window.removeEventListener('paste', onPasteImages)
   window.removeEventListener('resize', onWindowResize)
   window.removeEventListener('focusin', onGlobalFocusChange)
   window.removeEventListener('focusout', onGlobalFocusChange)
   window.visualViewport?.removeEventListener('resize', syncVisualViewport)
   window.visualViewport?.removeEventListener('scroll', syncVisualViewport)
+  if (mobileKbdSettleTimer !== null) {
+    window.clearTimeout(mobileKbdSettleTimer)
+    mobileKbdSettleTimer = null
+  }
   observer?.disconnect()
   stopAgentStreamClient()
   if (elapsedTickTimer) clearInterval(elapsedTickTimer)
