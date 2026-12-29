@@ -10,6 +10,7 @@
       :update-available="updateAvailable"
       :color-theme="colorTheme"
       :has-any-ready-key="hasAnyReadyKey"
+      :settings-loading="!settingsReady"
       :only-preset-keys="onlyPresetKeys"
       :ready-group-count="readyGroupCount"
       :active-connection-label="activeConnectionLabel"
@@ -56,17 +57,7 @@
           <aside class="ka-agent-sidebar" :class="{ collapsed: !agentSidebarOpen }" aria-label="历史对话侧栏">
             <div class="ka-sidebar-inner">
               <div class="ka-sidebar-head">
-                <span class="ka-sidebar-title-wrap">
-                  <span class="ka-sidebar-title">对话记录</span>
-                  <Icon
-                    v-if="loadingAgentSessions"
-                    icon="lucide:loader-circle"
-                    class="spin ka-sidebar-head-spin"
-                    width="12.5"
-                    height="12.5"
-                    aria-label="正在同步对话记录"
-                  />
-                </span>
+                <span class="ka-sidebar-title">对话记录</span>
                 <div style="display: inline-flex; align-items: center; gap: 4px">
                   <button type="button" class="ka-icon-btn" title="新对话" @click="startNewAgentSession">
                     <Icon icon="lucide:plus" width="15" height="15" />
@@ -78,14 +69,13 @@
               </div>
 
               <div class="ka-sidebar-list">
-                <div v-if="!initialSessionsLoaded && !agentSessions.length" class="ka-sidebar-skeleton-wrap" aria-live="polite">
-                  <div class="ka-session-skeleton"><span style="width: 74%"></span></div>
-                  <div class="ka-session-skeleton"><span style="width: 56%"></span></div>
-                  <div class="ka-session-skeleton"><span style="width: 84%"></span></div>
-                  <div class="ka-sidebar-loading-hint">正在读取对话记录…</div>
+                <div v-if="!initialSessionsLoaded && !agentSessions.length && showDelayedSessionsSkeleton" class="ka-sidebar-skeleton-wrap" aria-live="polite">
+                  <div class="ka-session-skeleton"><span style="width: 72%"></span></div>
+                  <div class="ka-session-skeleton"><span style="width: 54%"></span></div>
+                  <div class="ka-session-skeleton"><span style="width: 80%"></span></div>
                 </div>
 
-                <div v-else-if="!agentSessions.length" class="ka-sidebar-empty">
+                <div v-else-if="initialSessionsLoaded && !agentSessions.length" class="ka-sidebar-empty">
                   暂无历史对话
                 </div>
 
@@ -94,21 +84,12 @@
                   :key="sess.id"
                   class="ka-session-item"
                   :class="{
-                    active: (loadingSessionId || activeAgentSession?.id) === sess.id,
+                    active: (pendingSessionId || activeAgentSession?.id) === sess.id,
                     'is-pinned': Boolean(sess.pinned),
-                    'is-loading': loadingSessionId === sess.id,
                   }"
                   @click="renamingSessionId !== sess.id && openAgentSession(sess.id)"
                 >
-                  <Icon
-                    v-if="loadingSessionId === sess.id"
-                    icon="lucide:loader-circle"
-                    class="spin"
-                    width="12.5"
-                    height="12.5"
-                    style="flex-shrink: 0; color: var(--st-text-2)"
-                  />
-                  <span v-else-if="sess.status === 'running'" class="ka-status-dot" style="flex-shrink: 0"></span>
+                  <span v-if="sess.status === 'running'" class="ka-status-dot" style="flex-shrink: 0"></span>
                   <Icon
                     v-else-if="sess.pinned"
                     icon="lucide:pin"
@@ -187,10 +168,10 @@
 
             <div ref="agentScrollEl" class="ka-agent-scroll" @click="onAgentScrollBlankClick($event)">
               <div class="ka-agent-column">
-                <!-- Loading State when Switching to a Historical Session -->
-                <div v-if="loadingSessionId && activeAgentSession?.id !== loadingSessionId" class="ka-session-loading-pane" aria-live="polite">
-                  <Icon icon="lucide:loader-circle" class="spin" width="22" height="22" />
-                  <span>正在加载对话内容…</span>
+                <!-- Delayed Loading State ONLY if initial empty-to-session fetch takes > 260ms -->
+                <div v-if="!activeAgentSession && delayedLoadingSessionId" class="ka-session-loading-pane" aria-live="polite">
+                  <Icon icon="lucide:loader-circle" class="spin" width="20" height="20" />
+                  <span>正在加载对话…</span>
                 </div>
 
                 <!-- Empty State (Vertically Centered + Quick Starter Capsules) -->
@@ -219,7 +200,7 @@
                 </div>
 
                 <!-- Left / Right Conversation Stream -->
-                <div v-else class="ka-chat-stream">
+                <div v-else class="ka-chat-stream" :class="{ 'is-switching': Boolean(delayedLoadingSessionId && activeAgentSession?.id !== delayedLoadingSessionId) }">
                   <template v-for="msg in activeAgentSession.messages" :key="msg.id">
                     <!-- User Message (Right-Aligned Soft Rounded Bubble + Inline Edit & Retract) -->
                     <div v-if="msg.role === 'user'" class="ka-msg-row is-user">
@@ -834,8 +815,8 @@
                       :model-value="resolveScopedModelValue(agentConnectionId, agentModel, agentModelSelectOptions)"
                       :options="agentModelSelectOptions"
                       variant="pill"
-                      :unconfigured="!hasAnyReadyKey"
-                      :placeholder="!hasAnyReadyKey ? '配置密钥' : '选择模型'"
+                      :unconfigured="settingsReady && !hasAnyReadyKey"
+                      :placeholder="(!settingsReady || hasAnyReadyKey) ? '选择模型' : '配置密钥'"
                       search-placeholder="搜索对话模型或分组…"
                       empty-text="当前密钥下暂无对话模型"
                       show-empty-action
@@ -1881,12 +1862,12 @@
                 </div>
               </template>
 
-              <div v-else-if="!job && (loadingBoardAssets || loadingJobHistory)" class="ka-stage-placeholder is-loading" aria-live="polite">
-                <Icon icon="lucide:loader-circle" class="spin" width="22" height="22" />
+              <div v-else-if="!job && !initialStageLoaded && showDelayedStageLoading" class="ka-stage-placeholder is-loading" aria-live="polite">
+                <Icon icon="lucide:loader-circle" class="spin" width="20" height="20" />
                 <span>正在读取近期作品…</span>
               </div>
 
-              <div v-else-if="!job" class="ka-stage-placeholder">
+              <div v-else-if="!job && initialStageLoaded" class="ka-stage-placeholder">
                 <Icon icon="lucide:image" width="24" height="24" />
                 <span>暂无近期画作，在左侧输入提示词后点击「立即生成」开始创作</span>
               </div>
@@ -3826,12 +3807,100 @@ type AgentRuntimeInfo = {
 const agentEngineStorageKey = 'klong-studio-agent-engine-v1'
 const cliModelsStorageKey = 'klong-studio-cli-models-v1'
 const agentEffortStorageKey = 'klong-studio-agent-effort-v1'
-const agentSessions = ref<Array<Record<string, any>>>([])
-const loadingAgentSessions = ref(true)
-const initialSessionsLoaded = ref(false)
-const loadingSessionId = ref('')
-const loadingBoardAssets = ref(true)
-const loadingJobHistory = ref(true)
+const sessionsUiSnapStorageKey = 'klong-ui-sessions-snap-v1'
+const settingsUiSnapStorageKey = 'klong-ui-settings-snap-v1'
+
+function readInitialSessionsUiSnap(): { found: boolean; list: Array<Record<string, any>> } {
+  try {
+    const raw = window.localStorage.getItem(sessionsUiSnapStorageKey)
+    if (!raw) return { found: false, list: [] }
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return { found: false, list: [] }
+    return {
+      found: true,
+      list: parsed.filter((s) => s && typeof s.id === 'string' && s.id),
+    }
+  } catch {
+    return { found: false, list: [] }
+  }
+}
+
+function saveSessionsUiSnapshot(list: Array<Record<string, any>>) {
+  try {
+    const slim = (Array.isArray(list) ? list : []).slice(0, 80).map((s) => ({
+      id: String(s.id || ''),
+      title: String(s.title || '新对话'),
+      pinned: Boolean(s.pinned),
+      engine: String(s.engine || 'api'),
+      model: String(s.model || ''),
+      status: s.status === 'running' ? 'idle' : String(s.status || 'idle'),
+      updated_at: String(s.updated_at || ''),
+    }))
+    window.localStorage.setItem(sessionsUiSnapStorageKey, JSON.stringify(slim))
+  } catch {}
+}
+
+function readInitialSettingsUiSnap(): Record<string, any> | null {
+  try {
+    const raw = window.localStorage.getItem(settingsUiSnapStorageKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.connections)) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function saveSettingsUiSnapshot(data: any) {
+  try {
+    if (!data || typeof data !== 'object') return
+    const safeConnections = Array.isArray(data.connections)
+      ? data.connections.map((c: any) => ({
+          id: String(c.id || ''),
+          name: String(c.name || ''),
+          base_url: String(c.base_url || ''),
+          default_model: String(c.default_model || ''),
+          models: Array.isArray(c.models) ? c.models.slice(0, 200) : [],
+          video_models: Array.isArray(c.video_models) ? c.video_models.slice(0, 120) : [],
+          chat_models: Array.isArray(c.chat_models) ? c.chat_models.slice(0, 200) : [],
+          detected_groups: Array.isArray(c.detected_groups) ? c.detected_groups.slice(0, 16) : [],
+          image_protocol: c.image_protocol || 'auto',
+          chat_protocol: c.chat_protocol || 'auto',
+          video_protocol: c.video_protocol || 'auto',
+          key_configured: Boolean(c.key_configured),
+          readonly: Boolean(c.readonly),
+          is_preset: Boolean(c.is_preset),
+          max_concurrency: c.max_concurrency,
+        }))
+      : []
+    window.localStorage.setItem(
+      settingsUiSnapStorageKey,
+      JSON.stringify({
+        auto_route_groups: Boolean(data.auto_route_groups ?? true),
+        active_connection_id: String(data.active_connection_id || ''),
+        connections: safeConnections,
+        keyring: data.keyring || { image_models: [], video_models: [], chat_models: [], model_owners: {} },
+        base_url: String(data.base_url || ''),
+      }),
+    )
+  } catch {}
+}
+
+const initialSessionsSnap = readInitialSessionsUiSnap()
+const initialSettingsSnap = readInitialSettingsUiSnap()
+
+const agentSessions = ref<Array<Record<string, any>>>(initialSessionsSnap.list)
+const initialSessionsLoaded = ref(initialSessionsSnap.found)
+const showDelayedSessionsSkeleton = ref(false)
+const pendingSessionId = ref('')
+const delayedLoadingSessionId = ref('')
+const initialStageLoaded = ref(false)
+const showDelayedStageLoading = ref(false)
+const settingsReady = ref(Boolean(initialSettingsSnap))
+let sessionsSkeletonTimer: number | null = null
+let sessionSwitchDelayTimer: number | null = null
+let stageLoadingDelayTimer: number | null = null
 let openSessionReqSeq = 0
 const activeAgentSession = ref<Record<string, any> | null>(null)
 const agentRuntimes = ref<AgentRuntimeInfo[]>([
@@ -6485,9 +6554,7 @@ async function reloadActiveRuntime() {
   studioRuntime?.dispose()
   studioRuntime = null
   runtimePromise = null
-  loadingAgentSessions.value = true
-  loadingBoardAssets.value = true
-  loadingJobHistory.value = true
+  showDelayedSessionsSkeleton.value = false
   await getRuntime()
   await Promise.all([
     loadAgentSessions(),
@@ -6496,6 +6563,7 @@ async function reloadActiveRuntime() {
     loadBoardAssets(),
     refreshAllCliRuntimes(),
   ])
+  initialStageLoaded.value = true
   void loadCatalog().then(() => syncSelectedModels())
   void loadStorage()
 }
@@ -6669,16 +6737,12 @@ async function toggleStarAsset(asset: Record<string, any>) {
 }
 
 async function loadBoardAssets() {
-  loadingBoardAssets.value = true
   try {
     const globalPage = await api('/api/gallery?offset=0&limit=72&sort=created_desc&media_type=all&project_id=all')
     const items: GalleryItem[] = Array.isArray(globalPage?.items) ? globalPage.items : []
     boardAssets.value = items
     allMediaAssets.value = items
-  } catch {
-  } finally {
-    loadingBoardAssets.value = false
-  }
+  } catch {}
 }
 
 // Settings
@@ -6719,12 +6783,18 @@ function startNewConnection() {
   fillConnectionForm(null)
 }
 
-function applySettings(data: any) {
+function applySettings(data: any, persistUiSnap = true) {
   Object.assign(settingsStatus, data)
+  settingsReady.value = true
   if (!form.connection_id && data.active_connection_id) {
     form.connection_id = data.active_connection_id
   }
   syncSelectedModels()
+  if (persistUiSnap) saveSettingsUiSnapshot(data)
+}
+
+if (initialSettingsSnap) {
+  applySettings(initialSettingsSnap, false)
 }
 
 async function testConnection() {
@@ -8509,10 +8579,11 @@ async function hydrateCliRuntimesSilently() {
 }
 
 async function loadAgentSessions() {
-  loadingAgentSessions.value = true
   try {
     const data = await api('/api/agent/sessions')
-    agentSessions.value = data.sessions || []
+    const nextSessions = Array.isArray(data.sessions) ? data.sessions : []
+    agentSessions.value = nextSessions
+    saveSessionsUiSnapshot(nextSessions)
     applyLoadedRuntimes(data.runtimes || [], data.setup_prompts)
     if (data.runtimes_pending) {
       window.setTimeout(() => {
@@ -8521,14 +8592,27 @@ async function loadAgentSessions() {
     }
   } catch {
   } finally {
-    loadingAgentSessions.value = false
     initialSessionsLoaded.value = true
+    showDelayedSessionsSkeleton.value = false
+    if (sessionsSkeletonTimer !== null) {
+      window.clearTimeout(sessionsSkeletonTimer)
+      sessionsSkeletonTimer = null
+    }
+  }
+}
+
+function clearSessionSwitchTimers() {
+  pendingSessionId.value = ''
+  delayedLoadingSessionId.value = ''
+  if (sessionSwitchDelayTimer !== null) {
+    window.clearTimeout(sessionSwitchDelayTimer)
+    sessionSwitchDelayTimer = null
   }
 }
 
 function startNewAgentSession() {
   openSessionReqSeq += 1
-  loadingSessionId.value = ''
+  clearSessionSwitchTimers()
   stopAgentStreamClient()
   resetStreamSmoothBuffer()
   sendingAgent.value = false
@@ -9181,14 +9265,22 @@ async function stopAgentTurn() {
 }
 
 async function openAgentSession(sessionId: string) {
-  if (activeAgentSession.value?.id === sessionId && !loadingSessionId.value) {
+  if (activeAgentSession.value?.id === sessionId && !pendingSessionId.value) {
     if (typeof window !== 'undefined' && window.innerWidth <= 960) {
       agentSidebarOpen.value = false
     }
     return
   }
   const reqSeq = ++openSessionReqSeq
-  loadingSessionId.value = sessionId
+  pendingSessionId.value = sessionId
+  delayedLoadingSessionId.value = ''
+  if (sessionSwitchDelayTimer !== null) window.clearTimeout(sessionSwitchDelayTimer)
+  sessionSwitchDelayTimer = window.setTimeout(() => {
+    sessionSwitchDelayTimer = null
+    if (reqSeq === openSessionReqSeq && pendingSessionId.value === sessionId) {
+      delayedLoadingSessionId.value = sessionId
+    }
+  }, 260)
   try {
     stopAgentStreamClient()
     resetStreamSmoothBuffer()
@@ -9221,7 +9313,9 @@ async function openAgentSession(sessionId: string) {
   } catch (error: any) {
     if (reqSeq === openSessionReqSeq) showToast('error', error.message)
   } finally {
-    if (reqSeq === openSessionReqSeq) loadingSessionId.value = ''
+    if (reqSeq === openSessionReqSeq) {
+      clearSessionSwitchTimers()
+    }
   }
 }
 
@@ -9758,7 +9852,6 @@ function upsertJobHistory(value: Job) {
 }
 
 async function loadJobHistory(silent = false) {
-  loadingJobHistory.value = true
   try {
     const data = await api('/api/jobs?limit=50')
     jobHistory.value = data.items || []
@@ -9767,8 +9860,6 @@ async function loadJobHistory(silent = false) {
     }
   } catch (error: any) {
     if (!silent) showToast('error', error.message)
-  } finally {
-    loadingJobHistory.value = false
   }
 }
 
@@ -10267,6 +10358,19 @@ onMounted(async () => {
       videoElapsed.value = Math.max(0, Math.round((Date.now() - videoStartedAt.value) / 1000))
     }
   }, 1000)
+  if (!initialSessionsLoaded.value && !agentSessions.value.length) {
+    sessionsSkeletonTimer = window.setTimeout(() => {
+      sessionsSkeletonTimer = null
+      if (!initialSessionsLoaded.value && !agentSessions.value.length) {
+        showDelayedSessionsSkeleton.value = true
+      }
+    }, 220)
+  }
+  stageLoadingDelayTimer = window.setTimeout(() => {
+    stageLoadingDelayTimer = null
+    if (!initialStageLoaded.value) showDelayedStageLoading.value = true
+  }, 220)
+
   await getRuntime()
   observer = new IntersectionObserver(
     (entries) => {
@@ -10276,9 +10380,13 @@ onMounted(async () => {
   )
   // Critical UI Wave 1: unblock sidebar sessions & active key/model state immediately in parallel
   const criticalSessions = loadAgentSessions()
-  const criticalSettings = loadSettings().then(() => {
-    void syncSavedConnectionsInBackground()
-  })
+  const criticalSettings = loadSettings()
+    .then(() => {
+      void syncSavedConnectionsInBackground()
+    })
+    .finally(() => {
+      settingsReady.value = true
+    })
   const backgroundPrompts = (async () => {
     await loadLibrary()
     await resetPrompts()
@@ -10287,7 +10395,15 @@ onMounted(async () => {
   })()
   void loadCatalog().then(() => syncSelectedModels())
   void loadStorage()
-  await Promise.all([criticalSessions, criticalSettings, loadJobHistory(true), loadBoardAssets()])
+  const stageTasks = Promise.all([loadJobHistory(true), loadBoardAssets()]).finally(() => {
+    initialStageLoaded.value = true
+    showDelayedStageLoading.value = false
+    if (stageLoadingDelayTimer !== null) {
+      window.clearTimeout(stageLoadingDelayTimer)
+      stageLoadingDelayTimer = null
+    }
+  })
+  await Promise.all([criticalSessions, criticalSettings, stageTasks])
   void backgroundPrompts
   try {
     const cached = JSON.parse(window.localStorage.getItem(updateCacheKey) || '{}')
@@ -10316,6 +10432,15 @@ onUnmounted(() => {
     window.clearTimeout(mobileKbdSettleTimer)
     mobileKbdSettleTimer = null
   }
+  if (sessionsSkeletonTimer !== null) {
+    window.clearTimeout(sessionsSkeletonTimer)
+    sessionsSkeletonTimer = null
+  }
+  if (stageLoadingDelayTimer !== null) {
+    window.clearTimeout(stageLoadingDelayTimer)
+    stageLoadingDelayTimer = null
+  }
+  clearSessionSwitchTimers()
   observer?.disconnect()
   stopAgentStreamClient()
   if (elapsedTickTimer) clearInterval(elapsedTickTimer)

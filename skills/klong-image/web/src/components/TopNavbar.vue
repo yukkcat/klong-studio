@@ -91,7 +91,7 @@
         <button
           type="button"
           class="ka-keyring-pill"
-          :class="{ unconfigured: !hasAnyReadyKey }"
+          :class="{ unconfigured: !hasAnyReadyKey && !settingsLoading }"
           title="管理 API 密钥与网络设置"
           @click="$emit('open-settings', 'connections')"
         >
@@ -118,6 +118,7 @@ const props = defineProps<{
   updateAvailable: boolean
   colorTheme: 'light' | 'dark'
   hasAnyReadyKey: boolean
+  settingsLoading?: boolean
   onlyPresetKeys: boolean
   readyGroupCount: number
   activeConnectionLabel: string
@@ -144,14 +145,17 @@ const verLabel = computed(() => {
 })
 
 const desktopKeyLabel = computed(() => {
-  if (!props.hasAnyReadyKey) return props.isBridgedLocal ? '本机已连 / 配密钥' : '配置密钥'
+  if (!props.hasAnyReadyKey) {
+    if (props.settingsLoading) return '密钥就绪中'
+    return props.isBridgedLocal ? '本机已连 / 配密钥' : '配置密钥'
+  }
   if (props.onlyPresetKeys) return `内置密钥 (${props.readyGroupCount})`
   if (props.readyGroupCount > 1) return `${props.readyGroupCount} 组密钥`
   return props.activeConnectionLabel
 })
 
 const mobileKeyLabel = computed(() => {
-  if (!props.hasAnyReadyKey) return '配密钥'
+  if (!props.hasAnyReadyKey) return props.settingsLoading ? '密钥' : '配密钥'
   if (props.readyGroupCount > 1) return `${props.readyGroupCount} 组`
   return '已连接'
 })
