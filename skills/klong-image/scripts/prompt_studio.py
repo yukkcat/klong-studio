@@ -3744,36 +3744,49 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError) as exc:
             self.send_error(HTTPStatus.NOT_FOUND, str(exc)[:200])
 
-    def remote_download_response(self, remote_url: str, suggested_name: str) -> None:
+    def remote_download_response(self, remote_url: str, suggested_name: str, *, as_attachment: bool = True) -> None:
         try:
             validate_public_https_url(remote_url)
             req = Request(
                 remote_url,
                 headers={
                     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126 Safari/537.36",
-                    "Accept": "*/*",
+                    "Accept": "image/*,video/*,audio/*,*/*;q=0.5",
                 },
             )
             opener = build_opener(PublicHttpsRedirectHandler())
             with opener.open(req, timeout=120) as upstream:
                 validate_public_https_url(upstream.geturl())
-                content_type = upstream.headers.get_content_type() or "application/octet-stream"
+                raw_ctype = upstream.headers.get_content_type() or "application/octet-stream"
                 raw_len = upstream.headers.get("Content-Length", "")
+                first_chunk = upstream.read(8192)
+                if not first_chunk:
+                    self.send_error(HTTPStatus.BAD_GATEWAY, "empty upstream media")
+                    return
+                detected = media_mime(first_chunk, raw_ctype if raw_ctype.startswith(("image/", "video/", "audio/")) else "")
+                low_head = first_chunk[:512].lstrip().lower()
+                if detected == "application/octet-stream" or low_head.startswith((b"<!doctype", b"<html", b"{", b"[")):
+                    self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "upstream content is not valid media")
+                    return
                 safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", suggested_name).strip("-") or "klong-media"
                 if "." not in safe_name:
-                    ext = ".mp4" if "video" in content_type else (".webp" if "webp" in content_type else (".jpg" if "jpeg" in content_type else ".png"))
+                    ext = ".mp4" if "video" in detected else (".webp" if "webp" in detected else (".jpg" if "jpeg" in detected else ".png"))
                     safe_name += ext
                 self.send_response(HTTPStatus.OK)
                 self.send_bridge_cors_headers()
-                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Type", detected)
                 if raw_len.isdigit():
                     self.send_header("Content-Length", raw_len)
-                self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
-                self.send_header("Cache-Control", "no-store")
+                if as_attachment:
+                    self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+                    self.send_header("Cache-Control", "no-store")
+                else:
+                    self.send_header("Cache-Control", "private, max-age=300")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
-                streamed = 0
+                streamed = len(first_chunk)
                 max_bytes = 320 * 1024 * 1024
+                self.wfile.write(first_chunk)
                 while True:
                     chunk = upstream.read(512 * 1024)
                     if not chunk:
@@ -3785,7 +3798,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             return
         except (OSError, ValueError, HTTPError, URLError, socket.gaierror) as exc:
-            self.send_error(HTTPStatus.BAD_GATEWAY, str(exc)[:200])
+            code = HTTPStatus.NOT_FOUND if isinstance(exc, HTTPError) and exc.code in {403, 404, 410} else HTTPStatus.BAD_GATEWAY
+            self.send_error(code, str(exc)[:200])
 
     def gallery_archive_response(self, payload: dict[str, Any]) -> None:
         archive_path: Path | None = None
@@ -3869,7 +3883,7 @@ class Handler(BaseHTTPRequestHandler):
         if (
             self.is_cross_origin_request()
             and parsed_path.path.startswith("/api/")
-            and parsed_path.path not in {"/api/preview", "/api/gallery/image", "/api/gallery/media", "/api/download-remote"}
+            and parsed_path.path not in {"/api/preview", "/api/gallery/image", "/api/gallery/media", "/api/download-remote", "/api/media-proxy"}
             and not secrets.compare_digest(self.headers.get("X-Klong-Token", ""), self.server.token)
         ):
             self.json_response({"error": "本机桥接令牌无效或已过期，请在网页设置中更新本机令牌", "code": "BRIDGE_AUTH_REQUIRED"}, HTTPStatus.FORBIDDEN)
@@ -3931,13 +3945,18 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError) as exc:
                 self.json_response({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
-        if parsed_path.path == "/api/download-remote":
+        if parsed_path.path in {"/api/download-remote", "/api/media-proxy"}:
+            if parsed_path.path == "/api/media-proxy":
+                sec_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if sec_site == "cross-site" or (self.headers.get("X-Klong-Media-Relay") or "").strip() != "1":
+                    self.send_error(HTTPStatus.FORBIDDEN, "forbidden media relay")
+                    return
             query = parse_qs(parsed_path.query)
             remote_u = clean(query.get("url", [""])[0])
             fname = clean(query.get("name", ["klong-media"])[0])
             if not remote_u:
                 self.send_error(HTTPStatus.BAD_REQUEST, "missing url"); return
-            self.remote_download_response(remote_u, fname); return
+            self.remote_download_response(remote_u, fname, as_attachment=(parsed_path.path == "/api/download-remote")); return
         if parsed_path.path == "/api/preview":
             item_id = clean(parse_qs(parsed_path.query).get("id", [""])[0])
             if not item_id:

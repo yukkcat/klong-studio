@@ -146,6 +146,7 @@ BEGIN {
   print "    default      0;" >> conf
   print "}" >> conf
   printf "limit_req_zone $klong_preset_limit_key zone=klong_preset_post:10m rate=%dr/m;\n", rpm >> conf
+  print "limit_req_zone $klong_client_ip zone=klong_media_relay:10m rate=120r/m;" >> conf
   print "limit_conn_zone $klong_preset_limit_key zone=klong_preset_conn:10m;\n" >> conf
 
   print "server {" >> conf
@@ -219,6 +220,26 @@ BEGIN {
     print  "" >> conf
   }
 
+  print "    location = /api/media-proxy {" >> conf
+  print "        if ($klong_cross_site) { return 403 " sq "{\"error\":\"cross-site media relay forbidden\"}" sq "; }" >> conf
+  print "        limit_req zone=klong_media_relay burst=40 nodelay;" >> conf
+  print "        proxy_pass http://127.0.0.1:8799;" >> conf
+  print "        proxy_http_version 1.1;" >> conf
+  print "        proxy_set_header Connection \"\";" >> conf
+  print "        proxy_buffering off;" >> conf
+  print "        proxy_read_timeout 180s;" >> conf
+  print "    }" >> conf
+  print "" >> conf
+  print "    location = /api/download-remote {" >> conf
+  print "        if ($klong_cross_site) { return 403 " sq "{\"error\":\"cross-site download forbidden\"}" sq "; }" >> conf
+  print "        limit_req zone=klong_media_relay burst=20 nodelay;" >> conf
+  print "        proxy_pass http://127.0.0.1:8799;" >> conf
+  print "        proxy_http_version 1.1;" >> conf
+  print "        proxy_set_header Connection \"\";" >> conf
+  print "        proxy_buffering off;" >> conf
+  print "        proxy_read_timeout 180s;" >> conf
+  print "    }" >> conf
+  print "" >> conf
   print "    location /assets/ {" >> conf
   print "        expires 30d;" >> conf
   print "        add_header Cache-Control \"public, immutable\" always;" >> conf
@@ -239,3 +260,7 @@ BEGIN {
   printf "[klong-presets] initialized %d server-hosted preset channel(s) (POST limit=%dr/m)\n", count, rpm
 }
 '
+
+if [ -z "${KLONG_TEST_OUT_DIR:-}" ] && command -v python3 >/dev/null 2>&1 && [ -f /usr/local/bin/klong_media_relay.py ]; then
+  python3 /usr/local/bin/klong_media_relay.py >/dev/stderr 2>&1 &
+fi

@@ -1,6 +1,6 @@
 ---
 name: klong-image
-description: Launch Klong Studio (小恐龙工作台 v2.0.3), deploy it via Docker/1Panel, browse 1,742 open-source prompts, or generate and edit images (Async /v1/images/tasks, OpenAI Images/Chat/Responses, Gemini /v1beta with Banana 3 8K/Upscale/Layers/Transparent PNG and PDF/MP4/YouTube inputs, GPT Image GIF/SVG/Mask, Seedream, Midjourney) and videos (OpenAI /v1/videos and Google Veo :predictLongRunning across Seedance, Kling, PixVerse, MiniMax, HappyWan, Grok, Muse, and 2x Upscale).
+description: Launch Klong Studio (小恐龙工作台 v2.1.0), deploy it via Docker/1Panel, browse 1,742 open-source prompts, or generate and edit images (Async /v1/images/tasks, OpenAI Images/Chat/Responses, Gemini /v1beta with Banana 3 8K/Upscale/Layers/Transparent PNG and PDF/MP4/YouTube inputs, GPT Image GIF/SVG/Mask, Seedream, Midjourney) and videos (OpenAI /v1/videos and Google Veo :predictLongRunning across Seedance, Kling, PixVerse, MiniMax, HappyWan, Grok, Muse, and 2x Upscale).
 ---
 
 # 小恐龙工作台 & 多模态创作 Skill (Klong Studio)

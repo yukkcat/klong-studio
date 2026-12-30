@@ -201,6 +201,17 @@
 
                 <div v-if="runtimeMode === 'browser'" class="ka-storage-actions">
                   <button
+                    v-if="expiredCount > 0"
+                    type="button"
+                    class="ka-btn sm danger"
+                    :disabled="storageBusy"
+                    title="扫描全库并一键清理所有外链已过期的失效记录"
+                    @click="$emit('cleanup-expired')"
+                  >
+                    <Icon icon="lucide:sparkles" width="12.5" height="12.5" />
+                    <span>清理失效 ({{ expiredCount }})</span>
+                  </button>
+                  <button
                     v-if="!storageStatus.browser_persisted"
                     type="button"
                     class="ka-btn sm"
@@ -259,9 +270,99 @@
                   </button>
                 </div>
               </template>
-              <p v-else class="ka-storage-note">
+              <template v-else>
+                <div v-if="storageStatus.fs_access_supported" class="ka-storage-subbox">
+                  <div class="ka-storage-subbox-info">
+                    <div class="ka-storage-subbox-head">
+                      <Icon icon="lucide:folder-open" width="14" height="14" style="color: var(--st-text-2); flex-shrink: 0" />
+                      <strong>电脑本地目录自动落盘</strong>
+                      <span
+                        v-if="storageStatus.local_mirror_bound"
+                        class="ka-pill"
+                        :class="{ ok: storageStatus.local_mirror_permission === 'granted', 'warn-pill': storageStatus.local_mirror_permission !== 'granted' }"
+                      >
+                        {{ storageStatus.local_mirror_permission === 'granted' ? `自动写入：${storageStatus.local_mirror_name}` : `待恢复授权：${storageStatus.local_mirror_name}` }}
+                      </span>
+                    </div>
+                    <small>授权后，网页每次新生成的原图与视频都会同步写入该本地文件夹，清理浏览器数据也不丢文件。</small>
+                  </div>
+                  <div class="ka-storage-subbox-acts">
+                    <template v-if="!storageStatus.local_mirror_bound">
+                      <button type="button" class="ka-btn sm primary" :disabled="storageBusy" @click="$emit('bind-local-dir')">
+                        <Icon icon="lucide:folder-plus" width="12.5" height="12.5" />
+                        <span>绑定文件夹</span>
+                      </button>
+                    </template>
+                    <template v-else>
+                      <button
+                        v-if="storageStatus.local_mirror_permission !== 'granted'"
+                        type="button"
+                        class="ka-btn sm primary"
+                        :disabled="storageBusy"
+                        @click="$emit('regrant-local-dir')"
+                      >
+                        <span>恢复授权</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="ka-btn sm"
+                        :disabled="storageBusy || !(storageStatus.image_count > 0)"
+                        title="将当前浏览器已有的本地作品补存到该文件夹"
+                        @click="$emit('sync-local-dir')"
+                      >
+                        <span>补存历史</span>
+                      </button>
+                      <button type="button" class="ka-btn sm" :disabled="storageBusy" @click="$emit('bind-local-dir')">
+                        <span>更换</span>
+                      </button>
+                      <button type="button" class="ka-btn sm danger" :disabled="storageBusy" @click="$emit('unbind-local-dir')">
+                        <span>解除</span>
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <div class="ka-storage-subbox">
+                <div class="ka-storage-subbox-info">
+                  <div class="ka-storage-subbox-head">
+                    <Icon icon="lucide:cloud-download" width="14" height="14" style="color: var(--st-text-2); flex-shrink: 0" />
+                    <strong>全量作品备份与恢复</strong>
+                  </div>
+                  <small>打包导出原图/视频与提示词参数为 ZIP，可随时迁入新浏览器或新设备。</small>
+                </div>
+                <div class="ka-storage-subbox-acts">
+                  <input
+                    ref="backupZipInput"
+                    type="file"
+                    accept=".zip,application/zip"
+                    style="display: none"
+                    @change="onBackupFileChange"
+                  />
+                  <button
+                    type="button"
+                    class="ka-btn sm"
+                    :disabled="storageBusy || !(storageStatus.image_count > 0)"
+                    @click="$emit('export-backup')"
+                  >
+                    <Icon icon="lucide:download" width="12.5" height="12.5" />
+                    <span>导出 ZIP</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="ka-btn sm"
+                    :disabled="storageBusy"
+                    @click="backupZipInput?.click()"
+                  >
+                    <Icon icon="lucide:upload" width="12.5" height="12.5" />
+                    <span>导入恢复</span>
+                  </button>
+                </div>
+              </div>
+
+              <p v-if="runtimeMode === 'browser'" class="ka-storage-note">
                 <Icon icon="lucide:shield-check" width="14.5" height="14.5" class="ka-storage-note-icon" />
-                <span>API 密钥（AES-GCM 256 位不可导出加密）、生成作品与对话均仅保存在当前浏览器，多用户物理隔离；清理浏览器缓存前可在「作品库」打包备份。</span>
+                <span>API 密钥（AES-GCM 256 位不可导出加密）、生成作品与对话均隔离保存在当前浏览器，服务端零落盘；上游临时外链在生成时自动转存本地防过期。</span>
               </p>
             </div>
 
@@ -575,7 +676,7 @@
 
 <script setup lang="ts">
 import { Icon } from '@iconify/vue'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { ConnectionChatProtocol, ConnectionImageProtocol, ConnectionVideoProtocol } from '../imageModels'
 import CustomSelect, { type SelectOption } from './CustomSelect.vue'
 import SegmentedTabs, { type TabOption } from './SegmentedTabs.vue'
@@ -605,6 +706,7 @@ const props = defineProps<{
   savingConnection: boolean
   syncedCounts: { image: number; video: number; chat: number }
   storageStatus: Record<string, any>
+  expiredCount?: number
   storageDraftPath: string
   storageBusy: boolean
   requestTimeout: number
@@ -622,7 +724,7 @@ const props = defineProps<{
   agentEngine: string
 }>()
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'close'): void
   (e: 'update:section', v: 'connections' | 'storage' | 'agents'): void
   (e: 'new-connection'): void
@@ -638,6 +740,13 @@ defineEmits<{
   (e: 'save-folder'): void
   (e: 'persist-browser'): void
   (e: 'clear-browser'): void
+  (e: 'cleanup-expired'): void
+  (e: 'bind-local-dir'): void
+  (e: 'regrant-local-dir'): void
+  (e: 'unbind-local-dir'): void
+  (e: 'sync-local-dir'): void
+  (e: 'export-backup'): void
+  (e: 'import-backup', file: File): void
   (e: 'update:requestTimeout', v: number): void
   (e: 'update:networkRetries', v: number): void
   (e: 'switch-agent-tab', tab: any): void
@@ -652,6 +761,16 @@ defineEmits<{
   (e: 'connect-bridge'): void
   (e: 'disconnect-bridge'): void
 }>()
+
+const backupZipInput = ref<HTMLInputElement | null>(null)
+const expiredCount = computed(() => Math.max(0, Number(props.expiredCount ?? props.storageStatus?.expired_count ?? 0)))
+
+function onBackupFileChange(ev: Event) {
+  const input = ev.target as HTMLInputElement | null
+  const file = input?.files?.[0]
+  if (file) emit('import-backup', file)
+  if (input) input.value = ''
+}
 
 const readyConnectionCount = computed(() => (
   (props.connections || []).filter((c) => c?.key_configured).length

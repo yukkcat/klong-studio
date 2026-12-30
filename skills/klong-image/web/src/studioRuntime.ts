@@ -46,6 +46,8 @@ export interface StudioRuntime {
   request(path: string, options?: RequestInit): Promise<any>
   subscribeAgentSession(sessionId: string, onEvent: (ev: AgentStreamEvent) => void): () => void
   archive(payload: Record<string, unknown>): Promise<Blob>
+  exportBackup(): Promise<Blob>
+  importBackup(file: File): Promise<{ imported: number; skipped: number }>
   promptPreview(item: { id: string; preview?: string }): string
   downloadUrl(url: string): string
   dispose(): void
@@ -210,6 +212,17 @@ type StoredImage = {
   starred?: boolean
 }
 
+type AssetMeta = Omit<StoredImage, 'blob'> & {
+  has_local_blob: boolean
+  has_thumb?: boolean
+  expired_remote?: boolean
+}
+
+type StoredThumb = {
+  id: string
+  blob: Blob
+}
+
 export type StoredProjectFolder = {
   id: string
   name: string
@@ -229,7 +242,7 @@ type PromptLibrary = {
 }
 
 const DB_NAME = 'klong-prompt-studio'
-const DB_VERSION = 2
+const DB_VERSION = 3
 const DEFAULT_BASE_URL = 'https://api.openai.com'
 const DEFAULT_MODEL = 'gpt-image-1'
 const MAX_INPUT_IMAGES = 16
@@ -260,6 +273,120 @@ function nowIso() {
 
 function randomId() {
   return crypto.randomUUID().replaceAll('-', '')
+}
+
+function sanitizeLocalFilename(rawName: string, fallbackExt = '.png'): string {
+  const cleaned = String(rawName || '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
+    .replace(/^\.+/, '')
+    .trim()
+  if (!cleaned) return `klong-${randomId().slice(0, 8)}${fallbackExt}`
+  return cleaned.includes('.') ? cleaned : `${cleaned}${fallbackExt}`
+}
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(reader.error || new Error('读取文件失败'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+function inferBackupMediaMime(filename: string): { mediaType: 'image' | 'video'; mime: string } | null {
+  const ext = filename.split('.').pop()?.toLowerCase() || ''
+  if (ext === 'png') return { mediaType: 'image', mime: 'image/png' }
+  if (ext === 'jpg' || ext === 'jpeg') return { mediaType: 'image', mime: 'image/jpeg' }
+  if (ext === 'webp') return { mediaType: 'image', mime: 'image/webp' }
+  if (ext === 'gif') return { mediaType: 'image', mime: 'image/gif' }
+  if (ext === 'svg') return { mediaType: 'image', mime: 'image/svg+xml' }
+  if (ext === 'mp4') return { mediaType: 'video', mime: 'video/mp4' }
+  if (ext === 'webm') return { mediaType: 'video', mime: 'video/webm' }
+  if (ext === 'mov') return { mediaType: 'video', mime: 'video/quicktime' }
+  return null
+}
+
+async function createWebpThumbnail(blob: Blob, maxEdge = 480): Promise<Blob | null> {
+  if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') return null
+  if (!blob || blob.size <= 96_000) return null
+  const mime = String(blob.type || '').toLowerCase()
+  if (mime.includes('video') || mime.includes('gif') || mime.includes('svg')) return null
+  let bitmap: ImageBitmap | null = null
+  try {
+    bitmap = await createImageBitmap(blob)
+    const w = bitmap.width
+    const h = bitmap.height
+    if (!w || !h || (Math.max(w, h) <= 520 && blob.size <= 140_000)) return null
+    const scale = Math.min(1, maxEdge / Math.max(w, h))
+    const tw = Math.max(1, Math.round(w * scale))
+    const th = Math.max(1, Math.round(h * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = tw
+    canvas.height = th
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    ctx.drawImage(bitmap, 0, 0, tw, th)
+    const thumb = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((b) => resolve(b), 'image/webp', 0.82)
+    })
+    if (thumb && thumb.size > 0 && thumb.size < blob.size * 0.85) return thumb
+    return null
+  } catch {
+    return null
+  } finally {
+    try { bitmap?.close() } catch {}
+  }
+}
+
+async function fetchRemoteMediaWithRelay(
+  remoteUrl: string,
+  signal?: AbortSignal,
+): Promise<{ blob: Blob | null; expired: boolean }> {
+  const cleanUrl = String(remoteUrl || '').trim()
+  if (!/^https?:\/\//i.test(cleanUrl)) return { blob: null, expired: true }
+
+  const isInvalidPayload = (ctype: string) => {
+    const low = ctype.toLowerCase()
+    return low.includes('text/html') || low.includes('application/json') || low.includes('application/xml')
+  }
+
+  try {
+    const directRes = await fetch(cleanUrl, { credentials: 'omit', signal })
+    if (directRes.ok) {
+      const ctype = directRes.headers.get('Content-Type') || ''
+      if (!isInvalidPayload(ctype)) {
+        const b = await directRes.blob()
+        if (b.size > 0) return { blob: b, expired: false }
+      }
+    } else if ([403, 404, 410].includes(directRes.status)) {
+      return { blob: null, expired: true }
+    }
+  } catch (err: any) {
+    if (signal?.aborted || err?.name === 'AbortError') throw err
+  }
+
+  if (/^https:\/\//i.test(cleanUrl) && typeof window !== 'undefined') {
+    try {
+      const relayRes = await fetch(`/api/media-proxy?url=${encodeURIComponent(cleanUrl)}`, {
+        headers: { 'X-Klong-Media-Relay': '1' },
+        credentials: 'same-origin',
+        signal,
+      })
+      if (relayRes.ok) {
+        const ctype = relayRes.headers.get('Content-Type') || ''
+        if (!isInvalidPayload(ctype)) {
+          const b = await relayRes.blob()
+          if (b.size > 0) return { blob: b, expired: false }
+        }
+      } else if (relayRes.status === 404) {
+        return { blob: null, expired: true }
+      }
+    } catch (err: any) {
+      if (signal?.aborted || err?.name === 'AbortError') throw err
+    }
+  }
+
+  return { blob: null, expired: false }
 }
 
 interface EphemeralMediaEntry {
@@ -856,6 +983,37 @@ class LocalRuntime implements StudioRuntime {
     return response.blob()
   }
 
+  async exportBackup(): Promise<Blob> {
+    return this.archive({ scope: 'query', media_type: 'all', keyword: '', ids: [], exclude_ids: [] })
+  }
+
+  async importBackup(file: File): Promise<{ imported: number; skipped: number }> {
+    const zip = await JSZip.loadAsync(file)
+    let imported = 0
+    let skipped = 0
+    const entries = Object.values(zip.files).filter((entry) => !entry.dir && !entry.name.startsWith('__MACOSX/'))
+    for (const entry of entries) {
+      const baseName = entry.name.split('/').pop() || ''
+      if (!baseName || baseName.startsWith('.') || baseName === 'klong-manifest.json') continue
+      const mediaInfo = inferBackupMediaMime(baseName)
+      if (!mediaInfo) continue
+      const rawBuf = await entry.async('arraybuffer')
+      if (!rawBuf.byteLength) {
+        skipped += 1
+        continue
+      }
+      const typedBlob = new Blob([rawBuf], { type: mediaInfo.mime })
+      const dataUrl = await blobToDataUrl(typedBlob)
+      await this.request('/api/gallery/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: baseName, data_url: dataUrl }),
+      })
+      imported += 1
+    }
+    return { imported, skipped }
+  }
+
   promptPreview(item: { id: string; preview?: string }) {
     return item.preview || this.resolveUrl(`/api/preview?id=${encodeURIComponent(item.id)}`)
   }
@@ -931,7 +1089,10 @@ class BrowserRuntime implements StudioRuntime {
   private presetsInFlight?: Promise<HydratedPreset[]>
   private sessionCleanupPromise?: Promise<void>
   private jobCleanupPromise?: Promise<void>
+  private metaMigrationPromise?: Promise<void>
+  private backgroundAssetTaskRunning = false
   private readonly objectUrls = new Map<string, string>()
+  private readonly thumbUrls = new Map<string, string>()
   private readonly activeJobs = new Set<string>()
   private readonly agentAborters = new Map<string, AbortController>()
   private readonly pendingApprovals = new Map<string, { sessionId: string; resolve: (val: any) => void }>()
@@ -1008,19 +1169,162 @@ class BrowserRuntime implements StudioRuntime {
         if (!database.objectStoreNames.contains('connections')) database.createObjectStore('connections', { keyPath: 'id' })
         if (!database.objectStoreNames.contains('jobs')) database.createObjectStore('jobs', { keyPath: 'id' })
         if (!database.objectStoreNames.contains('images')) database.createObjectStore('images', { keyPath: 'id' })
+        if (!database.objectStoreNames.contains('asset_meta')) database.createObjectStore('asset_meta', { keyPath: 'id' })
+        if (!database.objectStoreNames.contains('asset_thumbs')) database.createObjectStore('asset_thumbs', { keyPath: 'id' })
         if (!database.objectStoreNames.contains('agent_sessions')) database.createObjectStore('agent_sessions', { keyPath: 'id' })
       },
     })
+    this.metaMigrationPromise = this.ensureAssetMetaMigrated().catch(() => {})
     this.sessionCleanupPromise = this.failInterruptedSessions().catch(() => {})
     this.jobCleanupPromise = this.failInterruptedJobs().catch(() => {})
     void navigator.storage?.persist?.().catch(() => false)
+    window.setTimeout(() => {
+      void this.backfillThumbsAndRescueRemotesInBackground()
+    }, 800)
     return this
   }
 
   dispose() {
     for (const url of this.objectUrls.values()) URL.revokeObjectURL(url)
+    for (const url of this.thumbUrls.values()) URL.revokeObjectURL(url)
     this.objectUrls.clear()
+    this.thumbUrls.clear()
     this.db?.close()
+  }
+
+  private toAssetMeta(record: StoredImage, hasThumb = false, expiredRemote = false): AssetMeta {
+    const { blob, ...rest } = record
+    const hasLocal = Boolean(blob && blob.size > 0)
+    return {
+      ...rest,
+      bytes: Number(record.bytes || blob?.size || 0),
+      has_local_blob: hasLocal,
+      has_thumb: hasThumb,
+      expired_remote: expiredRemote || (!hasLocal && !String(record.remote_url || '').trim()),
+    }
+  }
+
+  private async ensureAssetMetaMigrated() {
+    const done = await this.db.get('settings', 'asset-meta-migrated-v3')
+    if (done === '1') return
+    const existingImages = await this.db.getAll('images') as StoredImage[]
+    if (existingImages.length) {
+      const tx = this.db.transaction('asset_meta', 'readwrite')
+      for (const rec of existingImages) {
+        if (!rec?.id) continue
+        tx.store.put(this.toAssetMeta(rec, false))
+      }
+      await tx.done
+    }
+    await this.db.put('settings', '1', 'asset-meta-migrated-v3')
+  }
+
+  private async putStoredAsset(
+    record: StoredImage,
+    options: { mirrorToLocalDir?: boolean; skipThumb?: boolean } = {},
+  ): Promise<AssetMeta> {
+    if (this.metaMigrationPromise) await this.metaMigrationPromise
+    const hasLocal = Boolean(record.blob && record.blob.size > 0)
+    const isVideo = (record.media_type || 'image') === 'video'
+    let thumbBlob: Blob | null = null
+    if (hasLocal && !isVideo && !record.is_reference_only && !options.skipThumb) {
+      thumbBlob = await createWebpThumbnail(record.blob)
+    }
+    const meta = this.toAssetMeta(record, Boolean(thumbBlob))
+    const stores: Array<'images' | 'asset_meta' | 'asset_thumbs'> = thumbBlob
+      ? ['images', 'asset_meta', 'asset_thumbs']
+      : ['images', 'asset_meta']
+    const tx = this.db.transaction(stores, 'readwrite')
+    tx.objectStore('images').put(record)
+    tx.objectStore('asset_meta').put(meta)
+    if (thumbBlob) {
+      tx.objectStore('asset_thumbs').put({ id: record.id, blob: thumbBlob } as StoredThumb)
+    }
+    await tx.done
+    if (options.mirrorToLocalDir && hasLocal && !record.is_reference_only) {
+      void this.mirrorBlobToLocalDir(record.name, record.blob)
+    }
+    return meta
+  }
+
+  private async mirrorBlobToLocalDir(rawName: string, blob: Blob): Promise<boolean> {
+    if (!blob || !blob.size) return false
+    try {
+      const dirHandle = await this.db.get('settings', 'local-auto-save-dir-handle') as any
+      if (!dirHandle || typeof dirHandle.getFileHandle !== 'function') return false
+      const perm = typeof dirHandle.queryPermission === 'function'
+        ? await dirHandle.queryPermission({ mode: 'readwrite' })
+        : 'granted'
+      if (perm !== 'granted') return false
+      const safeName = sanitizeLocalFilename(rawName, blob.type.includes('video') ? '.mp4' : '.png')
+      const fileHandle = await dirHandle.getFileHandle(safeName, { create: true })
+      const writable = await fileHandle.createWritable()
+      await writable.write(blob)
+      await writable.close()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private async backfillThumbsAndRescueRemotesInBackground() {
+    if (this.backgroundAssetTaskRunning || !this.db) return
+    this.backgroundAssetTaskRunning = true
+    try {
+      if (this.metaMigrationPromise) await this.metaMigrationPromise
+      const allMeta = await this.db.getAll('asset_meta') as AssetMeta[]
+      // 1) Rescue up to 24 legacy 0-byte remote items via same-origin media relay or flag expired
+      const remoteOnly = allMeta.filter((m) => !m.is_reference_only && !m.has_local_blob && !m.expired_remote && m.remote_url).slice(0, 24)
+      for (const meta of remoteOnly) {
+        try {
+          const fetched = await fetchRemoteMediaWithRelay(String(meta.remote_url || ''))
+          if (fetched.blob && fetched.blob.size > 0) {
+            const isVid = (meta.media_type || 'image') === 'video'
+            const readyBlob = isVid ? fetched.blob : await ensureTypedImageBlob(fetched.blob)
+            const dims = (!isVid && (!meta.width || !meta.height)) ? await imageDimensions(readyBlob) : {}
+            const prevUrl = this.objectUrls.get(meta.id)
+            if (prevUrl) {
+              URL.revokeObjectURL(prevUrl)
+              this.objectUrls.delete(meta.id)
+            }
+            const fullRec: StoredImage = {
+              ...(meta as unknown as StoredImage),
+              ...dims,
+              blob: readyBlob,
+              bytes: readyBlob.size,
+            }
+            delete (fullRec as any).has_local_blob
+            delete (fullRec as any).has_thumb
+            delete (fullRec as any).expired_remote
+            await this.putStoredAsset(fullRec)
+          } else if (fetched.expired) {
+            await this.db.put('asset_meta', { ...meta, expired_remote: true })
+          }
+        } catch {}
+      }
+
+      // 2) Backfill WebP thumbnails for existing local images (up to 36 per session boot)
+      const missingThumbs = allMeta
+        .filter((m) => !m.is_reference_only && m.has_local_blob && !m.has_thumb && (m.media_type || 'image') === 'image' && (m.bytes || 0) > 140_000)
+        .slice(0, 36)
+      for (const meta of missingThumbs) {
+        try {
+          const rec = await this.db.get('images', meta.id) as StoredImage | undefined
+          if (!rec?.blob?.size) continue
+          const thumb = await createWebpThumbnail(rec.blob)
+          const tx = this.db.transaction(['asset_meta', 'asset_thumbs'], 'readwrite')
+          if (thumb) {
+            tx.objectStore('asset_thumbs').put({ id: meta.id, blob: thumb } as StoredThumb)
+            tx.objectStore('asset_meta').put({ ...meta, has_thumb: true })
+          } else {
+            tx.objectStore('asset_meta').put({ ...meta, has_thumb: false })
+          }
+          await tx.done
+        } catch {}
+      }
+    } finally {
+      this.backgroundAssetTaskRunning = false
+    }
   }
 
   promptPreview(item: { preview?: string }) {
@@ -1218,20 +1522,222 @@ class BrowserRuntime implements StudioRuntime {
     const selected = await this.selectedImages(payload)
     const zip = new JSZip()
     const names = new Set<string>()
-    for (const image of selected) {
-      let name = image.name
+    for (const meta of selected) {
+      const rec = await this.db.get('images', meta.id) as StoredImage | undefined
+      let blob = rec?.blob && rec.blob.size > 0 ? rec.blob : null
+      if (!blob && meta.remote_url) {
+        const fetched = await fetchRemoteMediaWithRelay(meta.remote_url)
+        blob = fetched.blob
+      }
+      if (!blob || !blob.size) continue
+      let name = meta.name
       let sequence = 2
       while (names.has(name.toLocaleLowerCase())) {
-        const dot = image.name.lastIndexOf('.')
-        const stem = dot > 0 ? image.name.slice(0, dot) : image.name
-        const suffix = dot > 0 ? image.name.slice(dot) : ''
+        const dot = meta.name.lastIndexOf('.')
+        const stem = dot > 0 ? meta.name.slice(0, dot) : meta.name
+        const suffix = dot > 0 ? meta.name.slice(dot) : ''
         name = `${stem}-${sequence}${suffix}`
         sequence += 1
       }
       names.add(name.toLocaleLowerCase())
-      zip.file(name, image.blob)
+      zip.file(name, blob)
     }
     return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } })
+  }
+
+  async exportBackup(): Promise<Blob> {
+    if (this.metaMigrationPromise) await this.metaMigrationPromise
+    const allMeta = (await this.db.getAll('asset_meta') as AssetMeta[])
+      .filter((m) => !m.is_reference_only)
+      .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))
+    const folders = await this.storedProjectFolders()
+    const zip = new JSZip()
+    const usedNames = new Set<string>()
+    const manifestItems: Array<Record<string, any>> = []
+
+    for (const meta of allMeta) {
+      const rec = await this.db.get('images', meta.id) as StoredImage | undefined
+      let blob = rec?.blob && rec.blob.size > 0 ? rec.blob : null
+      if (!blob && meta.remote_url && !meta.expired_remote) {
+        const rescued = await fetchRemoteMediaWithRelay(meta.remote_url)
+        blob = rescued.blob
+      }
+      if (!blob || !blob.size) continue
+
+      const baseSafe = sanitizeLocalFilename(meta.name, (meta.media_type === 'video' ? '.mp4' : '.png'))
+      let fileName = baseSafe
+      let seq = 2
+      while (usedNames.has(fileName.toLowerCase())) {
+        const dot = baseSafe.lastIndexOf('.')
+        const stem = dot > 0 ? baseSafe.slice(0, dot) : baseSafe
+        const ext = dot > 0 ? baseSafe.slice(dot) : ''
+        fileName = `${stem}-${seq}${ext}`
+        seq += 1
+      }
+      usedNames.add(fileName.toLowerCase())
+      const zipPath = `artworks/${fileName}`
+      zip.file(zipPath, blob)
+      manifestItems.push({
+        id: meta.id,
+        file: zipPath,
+        media_type: meta.media_type || 'image',
+        name: meta.name,
+        created_at: meta.created_at,
+        prompt: meta.prompt || '',
+        model: meta.model || '',
+        protocol: meta.protocol || '',
+        mode: meta.mode || 'upload',
+        aspect_ratio: meta.aspect_ratio || '',
+        submitted_aspect_ratio: meta.submitted_aspect_ratio || '',
+        submitted_image_size: meta.submitted_image_size || '',
+        resolution: meta.resolution || '',
+        seconds: meta.seconds,
+        width: meta.width,
+        height: meta.height,
+        duration_seconds: meta.duration_seconds,
+        project_id: meta.project_id || 'default',
+        starred: Boolean(meta.starred),
+      })
+    }
+
+    if (!manifestItems.length) {
+      throw new Error('当前暂无可导出的本地作品文件')
+    }
+
+    zip.file(
+      'klong-manifest.json',
+      JSON.stringify(
+        {
+          schema: 'klong-backup-v1',
+          exported_at: nowIso(),
+          project_folders: folders,
+          items: manifestItems,
+        },
+        null,
+        2,
+      ),
+    )
+    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } })
+  }
+
+  async importBackup(file: File): Promise<{ imported: number; skipped: number }> {
+    if (this.metaMigrationPromise) await this.metaMigrationPromise
+    const zip = await JSZip.loadAsync(file)
+    let imported = 0
+    let skipped = 0
+
+    const manifestFile = zip.file('klong-manifest.json')
+    if (manifestFile) {
+      const parsed = JSON.parse(await manifestFile.async('string'))
+      if (Array.isArray(parsed?.project_folders) && parsed.project_folders.length) {
+        const curFolders = await this.storedProjectFolders()
+        const existingIds = new Set(curFolders.map((f) => f.id))
+        let addedFolder = false
+        for (const pf of parsed.project_folders) {
+          if (plainRecord(pf) && typeof pf.id === 'string' && pf.id !== 'default' && !existingIds.has(pf.id) && typeof pf.name === 'string') {
+            curFolders.push({
+              id: pf.id,
+              name: String(pf.name).trim().slice(0, 36),
+              created_at: String(pf.created_at || nowIso()),
+              updated_at: String(pf.updated_at || nowIso()),
+            })
+            existingIds.add(pf.id)
+            addedFolder = true
+          }
+        }
+        if (addedFolder) await this.db.put('settings', curFolders, 'project-folders')
+      }
+
+      const items = Array.isArray(parsed?.items) ? parsed.items : []
+      for (const item of items) {
+        if (!plainRecord(item) || !item.file) continue
+        const entry = zip.file(String(item.file))
+        if (!entry) {
+          skipped += 1
+          continue
+        }
+        const id = String(item.id || randomId()).trim()
+        const existingMeta = await this.db.get('asset_meta', id) as AssetMeta | undefined
+        if (existingMeta?.has_local_blob) {
+          skipped += 1
+          continue
+        }
+        const rawBuf = await entry.async('arraybuffer')
+        if (!rawBuf.byteLength) {
+          skipped += 1
+          continue
+        }
+        const mediaInfo = inferBackupMediaMime(String(item.name || item.file))
+        const isVideo = item.media_type === 'video' || mediaInfo?.mediaType === 'video'
+        const rawBlob = new Blob([rawBuf], { type: mediaInfo?.mime || (isVideo ? 'video/mp4' : 'image/png') })
+        const readyBlob = isVideo ? rawBlob : await ensureTypedImageBlob(rawBlob)
+        const dims = (!isVideo && (!item.width || !item.height)) ? await imageDimensions(readyBlob) : {}
+        const record: StoredImage = {
+          id,
+          media_type: isVideo ? 'video' : 'image',
+          project_id: String(item.project_id || 'default'),
+          starred: Boolean(item.starred),
+          name: String(item.name || String(item.file).split('/').pop() || `restored-${id.slice(0, 6)}.png`),
+          bytes: readyBlob.size,
+          created_at: String(item.created_at || nowIso()),
+          blob: readyBlob,
+          prompt: String(item.prompt || ''),
+          model: String(item.model || ''),
+          protocol: String(item.protocol || ''),
+          mode: String(item.mode || 'upload'),
+          aspect_ratio: String(item.aspect_ratio || ''),
+          submitted_aspect_ratio: String(item.submitted_aspect_ratio || ''),
+          submitted_image_size: String(item.submitted_image_size || ''),
+          resolution: String(item.resolution || ''),
+          ...(item.seconds ? { seconds: Number(item.seconds) } : {}),
+          ...(item.width ? { width: Number(item.width) } : {}),
+          ...(item.height ? { height: Number(item.height) } : {}),
+          ...dims,
+          ...(item.duration_seconds ? { duration_seconds: Number(item.duration_seconds) } : {}),
+          job_id: '',
+        }
+        await this.putStoredAsset(record)
+        imported += 1
+      }
+      return { imported, skipped }
+    }
+
+    // Fallback: import any plain ZIP containing image/video files
+    const entries = Object.values(zip.files).filter((e) => !e.dir && !e.name.startsWith('__MACOSX/'))
+    for (const entry of entries) {
+      const baseName = entry.name.split('/').pop() || ''
+      if (!baseName || baseName.startsWith('.')) continue
+      const mediaInfo = inferBackupMediaMime(baseName)
+      if (!mediaInfo) continue
+      const rawBuf = await entry.async('arraybuffer')
+      if (!rawBuf.byteLength) {
+        skipped += 1
+        continue
+      }
+      const isVideo = mediaInfo.mediaType === 'video'
+      const rawBlob = new Blob([rawBuf], { type: mediaInfo.mime })
+      const readyBlob = isVideo ? rawBlob : await ensureTypedImageBlob(rawBlob)
+      const dims = isVideo ? {} : await imageDimensions(readyBlob)
+      const id = randomId()
+      await this.putStoredAsset({
+        id,
+        media_type: mediaInfo.mediaType,
+        project_id: 'default',
+        starred: false,
+        name: baseName,
+        bytes: readyBlob.size,
+        created_at: nowIso(),
+        blob: readyBlob,
+        prompt: '',
+        model: '',
+        protocol: '',
+        mode: 'upload',
+        job_id: '',
+        ...dims,
+      })
+      imported += 1
+    }
+    return { imported, skipped }
   }
 
   private async cryptoKey() {
@@ -1821,9 +2327,10 @@ class BrowserRuntime implements StudioRuntime {
   }
 
   private async projectsSnapshot() {
+    if (this.metaMigrationPromise) await this.metaMigrationPromise
     const folders = await this.storedProjectFolders()
     const activeId = await this.activeProjectId()
-    const allImages = await this.db.getAll('images') as StoredImage[]
+    const allImages = await this.db.getAll('asset_meta') as AssetMeta[]
     const counts = new Map<string, { img: number; vid: number }>()
     for (const item of allImages) {
       if (item.is_reference_only) continue
@@ -1890,12 +2397,17 @@ class BrowserRuntime implements StudioRuntime {
       if (!targetId || targetId === 'default') throw new Error('默认项目不可移除')
       const nextFolders = folders.filter((f) => f.id !== targetId)
       await this.db.put('settings', nextFolders, 'project-folders')
-      const allImages = await this.db.getAll('images') as StoredImage[]
-      const affectedImgs = allImages.filter((i) => i.project_id === targetId)
-      if (affectedImgs.length) {
-        const tx = this.db.transaction('images', 'readwrite')
-        for (const img of affectedImgs) {
-          tx.store.put({ ...img, project_id: 'default' })
+      if (this.metaMigrationPromise) await this.metaMigrationPromise
+      const allMeta = await this.db.getAll('asset_meta') as AssetMeta[]
+      const affectedMeta = allMeta.filter((i) => i.project_id === targetId)
+      if (affectedMeta.length) {
+        const tx = this.db.transaction(['asset_meta', 'images'], 'readwrite')
+        const metaStore = tx.objectStore('asset_meta')
+        const imgStore = tx.objectStore('images')
+        for (const m of affectedMeta) {
+          metaStore.put({ ...m, project_id: 'default' })
+          const rec = await imgStore.get(m.id) as StoredImage | undefined
+          if (rec) imgStore.put({ ...rec, project_id: 'default' })
         }
         await tx.done
       }
@@ -1980,12 +2492,54 @@ class BrowserRuntime implements StudioRuntime {
     }
   }
 
+  private async localMirrorInfo() {
+    const supported = typeof window !== 'undefined' && typeof (window as any).showDirectoryPicker === 'function'
+    if (!supported) {
+      return {
+        fs_access_supported: false,
+        local_mirror_bound: false,
+        local_mirror_name: '',
+        local_mirror_permission: 'none',
+      }
+    }
+    try {
+      const dirHandle = await this.db.get('settings', 'local-auto-save-dir-handle') as any
+      if (!dirHandle) {
+        return {
+          fs_access_supported: true,
+          local_mirror_bound: false,
+          local_mirror_name: '',
+          local_mirror_permission: 'none',
+        }
+      }
+      const perm = typeof dirHandle.queryPermission === 'function'
+        ? await dirHandle.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt')
+        : 'granted'
+      return {
+        fs_access_supported: true,
+        local_mirror_bound: true,
+        local_mirror_name: String(dirHandle.name || '本地目录'),
+        local_mirror_permission: String(perm || 'prompt'),
+      }
+    } catch {
+      return {
+        fs_access_supported: true,
+        local_mirror_bound: false,
+        local_mirror_name: '',
+        local_mirror_permission: 'none',
+      }
+    }
+  }
+
   private async storageSnapshot() {
-    const allImages = await this.db.getAll('images') as StoredImage[]
-    const images = allImages.filter((i) => !i.is_reference_only)
+    if (this.metaMigrationPromise) await this.metaMigrationPromise
+    const allMeta = await this.db.getAll('asset_meta') as AssetMeta[]
+    const images = allMeta.filter((i) => !i.is_reference_only)
     const estimate: StorageEstimate = await navigator.storage?.estimate?.().catch(() => ({})) || {}
     const persisted = await navigator.storage?.persisted?.().catch(() => false) || false
     const videoCount = images.filter((i) => i.media_type === 'video').length
+    const expiredCount = images.filter((i) => i.expired_remote || (!i.has_local_blob && !i.remote_url)).length
+    const mirrorInfo = await this.localMirrorInfo()
     return {
       output_dir: '此浏览器 / 小恐龙作品库',
       default_output_dir: '此浏览器 / 小恐龙作品库',
@@ -1994,33 +2548,214 @@ class BrowserRuntime implements StudioRuntime {
       image_count: images.length,
       photo_count: images.length - videoCount,
       video_count: videoCount,
-      total_bytes: images.reduce((sum, image) => sum + Number(image.bytes || image.blob?.size || 0), 0),
+      expired_count: expiredCount,
+      total_bytes: images.reduce((sum, image) => sum + Number(image.bytes || 0), 0),
       browser_persisted: persisted,
       quota_bytes: Number(estimate.quota || 0),
       usage_bytes: Number(estimate.usage || 0),
+      ...mirrorInfo,
     }
+  }
+
+  private async deleteAssetIds(idsToDelete: Set<string>) {
+    if (!idsToDelete.size) return 0
+    const transaction = this.db.transaction(['images', 'asset_meta', 'asset_thumbs', 'jobs'], 'readwrite')
+    const imgStore = transaction.objectStore('images')
+    const metaStore = transaction.objectStore('asset_meta')
+    const thumbStore = transaction.objectStore('asset_thumbs')
+    const jobStore = transaction.objectStore('jobs')
+    for (const id of idsToDelete) {
+      imgStore.delete(id)
+      metaStore.delete(id)
+      thumbStore.delete(id)
+    }
+    const allJobs = await jobStore.getAll() as Array<Record<string, any>>
+    for (const jb of allJobs) {
+      let changed = false
+      if (Array.isArray(jb?.result?.images)) {
+        const nextImgs = jb.result.images.filter((it: any) => !idsToDelete.has(String(it?.id || '')))
+        if (nextImgs.length !== jb.result.images.length) {
+          jb.result.images = nextImgs
+          changed = true
+        }
+      }
+      if (Array.isArray(jb?.result?.videos)) {
+        const nextVids = jb.result.videos.filter((it: any) => !idsToDelete.has(String(it?.id || '')))
+        if (nextVids.length !== jb.result.videos.length) {
+          jb.result.videos = nextVids
+          changed = true
+        }
+      }
+      if (changed) jobStore.put(jb)
+    }
+    await transaction.done
+    for (const id of idsToDelete) {
+      const u1 = this.objectUrls.get(id)
+      if (u1) URL.revokeObjectURL(u1)
+      this.objectUrls.delete(id)
+      const u2 = this.thumbUrls.get(id)
+      if (u2) URL.revokeObjectURL(u2)
+      this.thumbUrls.delete(id)
+    }
+    return idsToDelete.size
   }
 
   private async storageAction(payload: Record<string, any>) {
-    if (payload.action === 'persist') {
+    if (this.metaMigrationPromise) await this.metaMigrationPromise
+    const action = String(payload.action || '').trim()
+    if (action === 'persist') {
       const persisted = await navigator.storage?.persist?.().catch(() => false) || false
       return { ...(await this.storageSnapshot()), browser_persisted: persisted }
     }
-    if (payload.action === 'clear') {
-      const transaction = this.db.transaction(['jobs', 'images'], 'readwrite')
-      await Promise.all([transaction.objectStore('jobs').clear(), transaction.objectStore('images').clear(), transaction.done])
+    if (action === 'clear') {
+      const transaction = this.db.transaction(['jobs', 'images', 'asset_meta', 'asset_thumbs'], 'readwrite')
+      await Promise.all([
+        transaction.objectStore('jobs').clear(),
+        transaction.objectStore('images').clear(),
+        transaction.objectStore('asset_meta').clear(),
+        transaction.objectStore('asset_thumbs').clear(),
+        transaction.done,
+      ])
       for (const url of this.objectUrls.values()) URL.revokeObjectURL(url)
+      for (const url of this.thumbUrls.values()) URL.revokeObjectURL(url)
       this.objectUrls.clear()
+      this.thumbUrls.clear()
       return this.storageSnapshot()
     }
-    throw new Error('浏览器作品库不使用本地目录')
+    if (action === 'mark_expired') {
+      const ids = Array.isArray(payload.ids) ? payload.ids.map((x: any) => String(x || '').trim()).filter(Boolean) : []
+      if (ids.length) {
+        const tx = this.db.transaction('asset_meta', 'readwrite')
+        for (const id of ids) {
+          const cur = await tx.store.get(id) as AssetMeta | undefined
+          if (cur && !cur.has_local_blob) {
+            tx.store.put({ ...cur, expired_remote: true })
+          }
+        }
+        await tx.done
+      }
+      return this.storageSnapshot()
+    }
+    if (action === 'cleanup_expired') {
+      const extraIds = new Set<string>(
+        Array.isArray(payload.extra_ids) ? payload.extra_ids.map((x: any) => String(x || '').trim()).filter(Boolean) : [],
+      )
+      const allMeta = await this.db.getAll('asset_meta') as AssetMeta[]
+      const deadIds = new Set<string>(extraIds)
+      let rescuedCount = 0
+      for (const meta of allMeta) {
+        if (meta.is_reference_only) continue
+        if (meta.expired_remote || (!meta.has_local_blob && !meta.remote_url)) {
+          deadIds.add(meta.id)
+          continue
+        }
+        if (!meta.has_local_blob && meta.remote_url) {
+          const fetched = await fetchRemoteMediaWithRelay(meta.remote_url)
+          if (fetched.blob && fetched.blob.size > 0) {
+            const isVid = (meta.media_type || 'image') === 'video'
+            const readyBlob = isVid ? fetched.blob : await ensureTypedImageBlob(fetched.blob)
+            const dims = (!isVid && (!meta.width || !meta.height)) ? await imageDimensions(readyBlob) : {}
+            const fullRec: StoredImage = {
+              ...(meta as unknown as StoredImage),
+              ...dims,
+              blob: readyBlob,
+              bytes: readyBlob.size,
+            }
+            delete (fullRec as any).has_local_blob
+            delete (fullRec as any).has_thumb
+            delete (fullRec as any).expired_remote
+            await this.putStoredAsset(fullRec)
+            rescuedCount += 1
+          } else {
+            deadIds.add(meta.id)
+          }
+        }
+      }
+      const cleanedCount = await this.deleteAssetIds(deadIds)
+      return { ...(await this.storageSnapshot()), cleaned_count: cleanedCount, rescued_count: rescuedCount }
+    }
+    if (action === 'bind_local_dir') {
+      if (typeof window === 'undefined' || typeof (window as any).showDirectoryPicker !== 'function') {
+        throw new Error('当前浏览器不支持网页直写本地目录，请使用桌面版 Chrome 或 Edge')
+      }
+      const dirHandle = await (window as any).showDirectoryPicker({
+        id: 'klong-studio-autosave',
+        mode: 'readwrite',
+      })
+      await this.db.put('settings', dirHandle, 'local-auto-save-dir-handle')
+      return this.storageSnapshot()
+    }
+    if (action === 'regrant_local_dir') {
+      const dirHandle = await this.db.get('settings', 'local-auto-save-dir-handle') as any
+      if (!dirHandle || typeof dirHandle.requestPermission !== 'function') {
+        throw new Error('尚未绑定本地保存目录')
+      }
+      const perm = await dirHandle.requestPermission({ mode: 'readwrite' })
+      if (perm !== 'granted') throw new Error('未获得文件夹写入授权')
+      return this.storageSnapshot()
+    }
+    if (action === 'unbind_local_dir') {
+      await this.db.delete('settings', 'local-auto-save-dir-handle')
+      return this.storageSnapshot()
+    }
+    if (action === 'sync_all_to_local_dir') {
+      const dirHandle = await this.db.get('settings', 'local-auto-save-dir-handle') as any
+      if (!dirHandle || typeof dirHandle.getFileHandle !== 'function') {
+        throw new Error('请先选择要绑定的本地电脑文件夹')
+      }
+      let perm = typeof dirHandle.queryPermission === 'function'
+        ? await dirHandle.queryPermission({ mode: 'readwrite' })
+        : 'granted'
+      if (perm !== 'granted' && typeof dirHandle.requestPermission === 'function') {
+        perm = await dirHandle.requestPermission({ mode: 'readwrite' })
+      }
+      if (perm !== 'granted') throw new Error('需要授予本地文件夹写入权限')
+
+      const allMeta = (await this.db.getAll('asset_meta') as AssetMeta[])
+        .filter((m) => !m.is_reference_only && m.has_local_blob)
+      let syncedCount = 0
+      let skippedCount = 0
+      for (const meta of allMeta) {
+        const rec = await this.db.get('images', meta.id) as StoredImage | undefined
+        if (!rec?.blob?.size) continue
+        const safeName = sanitizeLocalFilename(meta.name, meta.media_type === 'video' ? '.mp4' : '.png')
+        try {
+          const existingFh = await dirHandle.getFileHandle(safeName, { create: false })
+          const existingFile = await existingFh.getFile()
+          if (existingFile.size === rec.blob.size) {
+            skippedCount += 1
+            continue
+          }
+        } catch {}
+        const fh = await dirHandle.getFileHandle(safeName, { create: true })
+        const writable = await fh.createWritable()
+        await writable.write(rec.blob)
+        await writable.close()
+        syncedCount += 1
+      }
+      return { ...(await this.storageSnapshot()), synced_count: syncedCount, skipped_count: skippedCount }
+    }
+    throw new Error('浏览器作品库不支持该目录操作')
   }
 
-  private async imageUrl(imageId: string) {
+  private async thumbUrl(imageId: string): Promise<string> {
+    const existing = this.thumbUrls.get(imageId)
+    if (existing) return existing
+    const thumbRec = await this.db.get('asset_thumbs', imageId) as StoredThumb | undefined
+    if (!thumbRec?.blob?.size) return ''
+    const url = URL.createObjectURL(thumbRec.blob)
+    this.thumbUrls.set(imageId, url)
+    return url
+  }
+
+  private async imageUrl(imageId: string, knownMeta?: AssetMeta) {
     const existing = this.objectUrls.get(imageId)
     if (existing) return existing
+    if (knownMeta && !knownMeta.has_local_blob) {
+      return knownMeta.remote_url || ''
+    }
     const image = await this.db.get('images', imageId) as StoredImage | undefined
-    if (!image) return ''
+    if (!image) return knownMeta?.remote_url || ''
     if (!image.blob || !image.blob.size) return image.remote_url || ''
     const readyBlob = image.media_type === 'video' ? image.blob : await ensureTypedImageBlob(image.blob)
     const url = URL.createObjectURL(readyBlob)
@@ -2041,7 +2776,7 @@ class BrowserRuntime implements StudioRuntime {
       const existing = await this.db.get('images', id) as StoredImage | undefined
       if (!existing) {
         const ext = blob.type.includes('webp') ? '.webp' : blob.type.includes('jpeg') ? '.jpg' : '.png'
-        await this.db.put('images', {
+        await this.putStoredAsset({
           id,
           media_type: 'image',
           is_reference_only: true,
@@ -2054,7 +2789,7 @@ class BrowserRuntime implements StudioRuntime {
           protocol: '',
           mode: 'reference',
           job_id: '',
-        } as StoredImage)
+        } as StoredImage, { skipThumb: true })
       }
       ids.push(id)
     }
@@ -2073,25 +2808,32 @@ class BrowserRuntime implements StudioRuntime {
     return out
   }
 
-  private imagePublic(image: StoredImage, url: string, references: Array<{ id: string; name: string; url: string }> = []) {
-    const { blob: _blob, job_id: _jobId, is_reference_only: _refOnly, ...publicImage } = image
+  private imagePublic(
+    meta: AssetMeta,
+    url: string,
+    thumbUrl = '',
+    references: Array<{ id: string; name: string; url: string }> = [],
+  ) {
+    const { job_id: _jobId, is_reference_only: _refOnly, ...publicImage } = meta
     return {
       ...publicImage,
-      media_type: image.media_type || 'image',
-      project_id: image.project_id || 'default',
-      starred: Boolean(image.starred),
-      relative_path: image.name,
+      media_type: meta.media_type || 'image',
+      project_id: meta.project_id || 'default',
+      starred: Boolean(meta.starred),
+      relative_path: meta.name,
       url,
+      thumb_url: thumbUrl || url,
       ...(references.length ? { references, reference_count: references.length } : {}),
     }
   }
 
-  private async galleryRecords(keyword = '', mediaType = 'all', projectId = 'all', starredOnly = false) {
+  private async galleryRecords(keyword = '', mediaType = 'all', projectId = 'all', starredOnly = false): Promise<AssetMeta[]> {
+    if (this.metaMigrationPromise) await this.metaMigrationPromise
     const value = keyword.trim().toLocaleLowerCase()
     const folders = await this.storedProjectFolders()
     const validIds = new Set(folders.map((f) => f.id))
-    const images = await this.db.getAll('images') as StoredImage[]
-    return images.filter((image) => {
+    const metas = await this.db.getAll('asset_meta') as AssetMeta[]
+    return metas.filter((image) => {
       if (image.is_reference_only) return false
       const kind = image.media_type || 'image'
       if (mediaType === 'image' && kind !== 'image') return false
@@ -2120,9 +2862,11 @@ class BrowserRuntime implements StudioRuntime {
     })
     const safeOffset = records.length && offset >= records.length ? Math.floor((records.length - 1) / limit) * limit : offset
     const pageRecords = records.slice(safeOffset, safeOffset + limit)
-    const items = await Promise.all(pageRecords.map(async (image) => (
-      this.imagePublic(image, await this.imageUrl(image.id), await this.hydrateReferences(image.reference_ids))
-    )))
+    const items = await Promise.all(pageRecords.map(async (meta) => {
+      const fullUrl = await this.imageUrl(meta.id, meta)
+      const tUrl = meta.has_thumb ? await this.thumbUrl(meta.id) : ''
+      return this.imagePublic(meta, fullUrl, tUrl || fullUrl, await this.hydrateReferences(meta.reference_ids))
+    }))
     return {
       items, total: records.length, offset: safeOffset, limit,
       page: Math.floor(safeOffset / limit) + 1,
@@ -2184,12 +2928,13 @@ class BrowserRuntime implements StudioRuntime {
       job_id: '',
       ...dimensions,
     }
-    await this.db.put('images', record)
+    const meta = await this.putStoredAsset(record)
     let url = this.objectUrls.get(id)
     if (!url) {
       url = URL.createObjectURL(blob)
       this.objectUrls.set(id, url)
     }
+    const tUrl = meta.has_thumb ? await this.thumbUrl(id) : ''
     return {
       id,
       media_type: isVideo ? 'video' : 'image',
@@ -2197,20 +2942,27 @@ class BrowserRuntime implements StudioRuntime {
       starred: false,
       name,
       bytes: blob.size,
+      has_local_blob: true,
       ...dimensions,
       created_at: createdAt,
       url,
+      thumb_url: tUrl || url,
     }
   }
 
   private async galleryAction(payload: Record<string, any>) {
+    if (this.metaMigrationPromise) await this.metaMigrationPromise
     const action = String(payload.action || '')
     if (action === 'star') {
       const images = await this.selectedImages(payload)
       const nextStar = payload.starred === undefined ? !images[0]?.starred : Boolean(payload.starred)
-      const tx = this.db.transaction('images', 'readwrite')
-      for (const img of images) {
-        tx.store.put({ ...img, starred: nextStar })
+      const tx = this.db.transaction(['asset_meta', 'images'], 'readwrite')
+      const metaStore = tx.objectStore('asset_meta')
+      const imgStore = tx.objectStore('images')
+      for (const meta of images) {
+        metaStore.put({ ...meta, starred: nextStar })
+        const rec = await imgStore.get(meta.id) as StoredImage | undefined
+        if (rec) imgStore.put({ ...rec, starred: nextStar })
       }
       await tx.done
       return { action: 'star', affected: images.length, starred: nextStar }
@@ -2218,9 +2970,13 @@ class BrowserRuntime implements StudioRuntime {
     if (action === 'move_project') {
       const targetProj = String(payload.project_id || 'default').trim() || 'default'
       const images = await this.selectedImages(payload)
-      const tx = this.db.transaction('images', 'readwrite')
-      for (const img of images) {
-        tx.store.put({ ...img, project_id: targetProj })
+      const tx = this.db.transaction(['asset_meta', 'images'], 'readwrite')
+      const metaStore = tx.objectStore('asset_meta')
+      const imgStore = tx.objectStore('images')
+      for (const meta of images) {
+        metaStore.put({ ...meta, project_id: targetProj })
+        const rec = await imgStore.get(meta.id) as StoredImage | undefined
+        if (rec) imgStore.put({ ...rec, project_id: targetProj })
       }
       await tx.done
       return { action: 'move_project', affected: images.length, project_id: targetProj }
@@ -2228,37 +2984,7 @@ class BrowserRuntime implements StudioRuntime {
     if (action !== 'delete') throw new Error('不支持的作品库操作')
     const images = await this.selectedImages(payload)
     const deletedIds = new Set(images.map((img) => String(img.id)))
-    const transaction = this.db.transaction(['images', 'jobs'], 'readwrite')
-    const imgStore = transaction.objectStore('images')
-    const jobStore = transaction.objectStore('jobs')
-    for (const image of images) imgStore.delete(image.id)
-    const allJobs = await jobStore.getAll() as Array<Record<string, any>>
-    for (const jb of allJobs) {
-      let changed = false
-      if (Array.isArray(jb?.result?.images)) {
-        const nextImgs = jb.result.images.filter((it: any) => !deletedIds.has(String(it?.id || '')))
-        if (nextImgs.length !== jb.result.images.length) {
-          jb.result.images = nextImgs
-          changed = true
-        }
-      }
-      if (Array.isArray(jb?.result?.videos)) {
-        const nextVids = jb.result.videos.filter((it: any) => !deletedIds.has(String(it?.id || '')))
-        if (nextVids.length !== jb.result.videos.length) {
-          jb.result.videos = nextVids
-          changed = true
-        }
-      }
-      if (changed) {
-        jobStore.put(jb)
-      }
-    }
-    await transaction.done
-    for (const image of images) {
-      const url = this.objectUrls.get(image.id)
-      if (url) URL.revokeObjectURL(url)
-      this.objectUrls.delete(image.id)
-    }
+    await this.deleteAssetIds(deletedIds)
     return { action: 'delete', affected: images.length, failed: 0, failures: [] }
   }
 
@@ -3601,7 +4327,7 @@ class BrowserRuntime implements StudioRuntime {
             batch_id: batch.id,
             size: batch.size,
           }
-          await this.db.put('images', stored)
+          await this.putStoredAsset(stored, { mirrorToLocalDir: true })
           savedImages.push({
             index: i + 1,
             status: 'success',
@@ -3772,12 +4498,26 @@ class BrowserRuntime implements StudioRuntime {
           dlRes = null
         }
         if ((!dlRes || !dlRes.ok) && contentEndpoint && directUrl && directUrl !== contentEndpoint) {
-          dlRes = await fetch(contentEndpoint, { headers: dlAuthHeaders, credentials: authCredentials(connection.base_url) })
+          try {
+            dlRes = await fetch(contentEndpoint, { headers: dlAuthHeaders, credentials: authCredentials(connection.base_url) })
+          } catch {
+            dlRes = null
+          }
         }
       }
-      if (!dlRes) throw new Error('下载完成视频失败，请检查网络连接后重试')
-      if (!dlRes.ok) throw await responseError(dlRes)
-      blob = await dlRes.blob()
+      if ((!dlRes || !dlRes.ok) && directUrl && /^https:\/\//i.test(directUrl)) {
+        const relayed = await fetchRemoteMediaWithRelay(directUrl)
+        if (relayed.blob && relayed.blob.size > 0) {
+          blob = relayed.blob
+        } else {
+          if (!dlRes) throw new Error('下载完成视频失败，请检查网络连接后重试')
+          throw await responseError(dlRes)
+        }
+      } else {
+        if (!dlRes) throw new Error('下载完成视频失败，请检查网络连接后重试')
+        if (!dlRes.ok) throw await responseError(dlRes)
+        blob = await dlRes.blob()
+      }
     }
 
     const duration = Math.round((performance.now() - started) / 100) / 10
@@ -3808,7 +4548,7 @@ class BrowserRuntime implements StudioRuntime {
       duration_seconds: duration,
       job_id: jobId,
     }
-    await this.db.put('images', stored)
+    await this.putStoredAsset(stored, { mirrorToLocalDir: true })
     const done = await this.db.get('jobs', jobId) as Record<string, any>
     done.status = 'completed'
     done.completed_at = nowIso()
@@ -4024,7 +4764,7 @@ class BrowserRuntime implements StudioRuntime {
               batch_id: batch.id,
               size: batch.size,
             }
-            await this.db.put('images', stored)
+            await this.putStoredAsset(stored, { mirrorToLocalDir: true })
             images.push({
               index: imgOutIndex,
               status: 'success',
@@ -4124,16 +4864,14 @@ class BrowserRuntime implements StudioRuntime {
     if (ref.kind === 'inline') {
       return { blob: blobFromBase64(ref.data, ref.mimeType) }
     }
-    try {
-      const imageResponse = await fetch(ref.url, { credentials: 'omit', signal })
-      if (!imageResponse.ok) throw await this.generationError(imageResponse)
-      return { blob: await ensureTypedImageBlob(await imageResponse.blob()), remoteUrl: ref.url }
-    } catch (dlErr: any) {
-      if (dlErr instanceof TypeError && !signal.aborted) {
-        return { blob: new Blob([]), remoteUrl: ref.url }
-      }
-      throw dlErr
+    const fetched = await fetchRemoteMediaWithRelay(ref.url, signal)
+    if (fetched.blob && fetched.blob.size > 0) {
+      return { blob: await ensureTypedImageBlob(fetched.blob), remoteUrl: ref.url }
     }
+    if (fetched.expired) {
+      throw new Error('上游返回的图片临时链接不可访问或已过期')
+    }
+    return { blob: new Blob([]), remoteUrl: ref.url }
   }
 
   private async extractOpenAiImageItems(data: any, signal: AbortSignal): Promise<Array<{ blob: Blob; remoteUrl?: string }>> {

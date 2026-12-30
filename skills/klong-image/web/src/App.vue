@@ -1299,7 +1299,7 @@
                 type="button"
                 class="ka-adv-toggle"
                 :class="{ open: imageAdvancedOpen }"
-                @click="imageAdvancedOpen = !imageAdvancedOpen"
+                @click="toggleAdvancedPanel('image', $event)"
               >
                 <div class="ka-adv-toggle-left">
                   <Icon icon="lucide:sliders-horizontal" width="13" height="13" />
@@ -1511,14 +1511,15 @@
 
               <div style="display: flex; align-items: center; gap: 8px">
                 <button
-                  v-if="brokenBoardImageIds.length"
+                  v-if="totalExpiredAssetCount > 0"
                   type="button"
                   class="ka-btn sm danger"
-                  title="一键清理外链已过期失效的历史占位记录"
+                  :disabled="cleaningExpiredBusy"
+                  title="扫描全库并一键清理所有外链已过期失效的历史记录"
                   @click="cleanupBrokenBoardImages"
                 >
-                  <Icon icon="lucide:trash-2" width="12.5" height="12.5" />
-                  <span>清理失效项 ({{ brokenBoardImageIds.length }})</span>
+                  <Icon :icon="cleaningExpiredBusy ? 'lucide:loader-circle' : 'lucide:trash-2'" :class="{ spin: cleaningExpiredBusy }" width="12.5" height="12.5" />
+                  <span>清理失效项 ({{ totalExpiredAssetCount }})</span>
                 </button>
                 <StageHistoryPopover
                   :items="imageHistoryItems"
@@ -1767,9 +1768,10 @@
                       v-for="img in col"
                       :key="img.id"
                       class="ka-art-card"
-                      :style="img.width && img.height && !isImgLoaded(img.url) ? { aspectRatio: `${img.width} / ${img.height}` } : undefined"
+                      :class="{ 'is-broken-card': isImgBroken(img) }"
+                      :style="!isImgBroken(img) && img.width && img.height && !isImgLoaded(img.thumb_url || img.url) ? { aspectRatio: `${img.width} / ${img.height}` } : undefined"
                     >
-                      <div class="ka-card-top-actions" @click.stop>
+                      <div v-if="!isImgBroken(img)" class="ka-card-top-actions" @click.stop>
                         <button
                           type="button"
                           class="ka-card-top-btn is-pill"
@@ -1817,19 +1819,40 @@
                         <Icon icon="lucide:triangle-alert" width="18" height="18" />
                         <strong>历史临时外链已过期</strong>
                         <small>{{ img.name }}</small>
-                        <button type="button" class="ka-btn sm danger" @click.stop="deleteQuickReferenceAsset(img)">
-                          <Icon icon="lucide:trash-2" width="12" height="12" />
-                          <span>移除记录</span>
-                        </button>
+                        <div class="ka-broken-card-actions">
+                          <button
+                            v-if="img.prompt || img.references?.length"
+                            type="button"
+                            class="ka-btn sm"
+                            @click.stop="reuseArtworkRecipe(img)"
+                          >
+                            <Icon icon="lucide:wand-sparkles" width="12" height="12" />
+                            <span>复用提示词</span>
+                          </button>
+                          <button type="button" class="ka-btn sm danger" @click.stop="deleteQuickReferenceAsset(img)">
+                            <Icon icon="lucide:trash-2" width="12" height="12" />
+                            <span>移除记录</span>
+                          </button>
+                          <button
+                            v-if="totalExpiredAssetCount > 1"
+                            type="button"
+                            class="ka-btn sm danger"
+                            :disabled="cleaningExpiredBusy"
+                            @click.stop="cleanupBrokenBoardImages"
+                          >
+                            <Icon :icon="cleaningExpiredBusy ? 'lucide:loader-circle' : 'lucide:sparkles'" :class="{ spin: cleaningExpiredBusy }" width="12" height="12" />
+                            <span>一键全清 ({{ totalExpiredAssetCount }})</span>
+                          </button>
+                        </div>
                       </div>
                       <template v-else>
-                        <div v-if="!isImgLoaded(img.url)" class="ka-img-shimmer" aria-hidden="true"></div>
+                        <div v-if="!isImgLoaded(img.thumb_url || img.url)" class="ka-img-shimmer" aria-hidden="true"></div>
                         <img
-                          :src="img.url"
+                          :src="img.thumb_url || img.url"
                           :alt="img.name"
                           loading="lazy"
                           class="ka-progressive-img"
-                          :class="{ 'is-loaded': isImgLoaded(img.url) }"
+                          :class="{ 'is-loaded': isImgLoaded(img.thumb_url || img.url) }"
                           style="cursor: zoom-in"
                           @load="onBoardImgLoad(img)"
                           @error="onBoardImgError(img)"
@@ -1837,7 +1860,7 @@
                         />
                         <div class="ka-card-scrim" aria-hidden="true"></div>
                       </template>
-                      <div class="ka-hover-dock" @click.stop>
+                      <div v-if="!isImgBroken(img)" class="ka-hover-dock" @click.stop>
                         <button
                           v-if="img.prompt || img.references?.length"
                           type="button"
@@ -2634,7 +2657,7 @@
                   type="button"
                   class="ka-adv-toggle"
                   :class="{ open: videoAdvancedOpen }"
-                  @click="videoAdvancedOpen = !videoAdvancedOpen"
+                  @click="toggleAdvancedPanel('video', $event)"
                 >
                   <div class="ka-adv-toggle-left">
                     <Icon icon="lucide:sliders-horizontal" width="13" height="13" />
@@ -2767,14 +2790,15 @@
 
               <div style="display: flex; align-items: center; gap: 8px">
                 <button
-                  v-if="brokenBoardImageIds.length"
+                  v-if="totalExpiredAssetCount > 0"
                   type="button"
                   class="ka-btn sm danger"
-                  title="一键清理外链已过期失效的历史占位记录"
+                  :disabled="cleaningExpiredBusy"
+                  title="扫描全库并一键清理所有外链已过期失效的历史记录"
                   @click="cleanupBrokenBoardImages"
                 >
-                  <Icon icon="lucide:trash-2" width="12.5" height="12.5" />
-                  <span>清理失效项 ({{ brokenBoardImageIds.length }})</span>
+                  <Icon :icon="cleaningExpiredBusy ? 'lucide:loader-circle' : 'lucide:trash-2'" :class="{ spin: cleaningExpiredBusy }" width="12.5" height="12.5" />
+                  <span>清理失效项 ({{ totalExpiredAssetCount }})</span>
                 </button>
                 <StageHistoryPopover
                   :items="videoHistoryItems"
@@ -3082,6 +3106,17 @@
                   @update:model-value="resetGallery(1)"
                 />
 
+                <button
+                  v-if="totalExpiredAssetCount > 0"
+                  type="button"
+                  class="ka-btn sm danger"
+                  :disabled="cleaningExpiredBusy"
+                  title="扫描全库并一键清理所有外链已过期失效的历史记录"
+                  @click="cleanupBrokenBoardImages"
+                >
+                  <Icon :icon="cleaningExpiredBusy ? 'lucide:loader-circle' : 'lucide:trash-2'" :class="{ spin: cleaningExpiredBusy }" width="12.5" height="12.5" />
+                  <span>清理失效 ({{ totalExpiredAssetCount }})</span>
+                </button>
                 <button type="button" class="ka-btn sm" @click="toggleGalleryPage">
                   {{ galleryPageSelected ? '取消全选' : (windowWidth <= 520 ? '全选' : '全选本页') }}
                 </button>
@@ -3096,8 +3131,8 @@
             </div>
 
             <div v-if="galleryItems.length" class="ka-gallery-grid">
-              <article v-for="item in galleryItems" :key="item.id" class="ka-art-card" style="margin-bottom: 0">
-                <div style="aspect-ratio: 4 / 3; overflow: hidden; background: var(--st-inset); position: relative; cursor: pointer" @click="openGalleryImage(item)">
+              <article v-for="item in galleryItems" :key="item.id" class="ka-art-card" :class="{ 'is-broken-card': isImgBroken(item) }" style="margin-bottom: 0">
+                <div style="aspect-ratio: 4 / 3; overflow: hidden; background: var(--st-inset); position: relative; cursor: pointer" @click="!isImgBroken(item) && openGalleryImage(item)">
                   <button
                     type="button"
                     class="ka-gallery-check"
@@ -3107,6 +3142,7 @@
                     <Icon v-if="isGallerySelected(item.id)" icon="lucide:check" width="13" height="13" />
                   </button>
                   <button
+                    v-if="!isImgBroken(item)"
                     type="button"
                     class="ka-card-star-btn"
                     :class="{ 'is-starred': Boolean(item.starred) }"
@@ -3115,12 +3151,24 @@
                   >
                     <Icon :icon="item.starred ? 'lucide:star-filled' : 'lucide:star'" width="13" height="13" />
                   </button>
-                  <video v-if="item.media_type === 'video'" :src="item.url" muted loop playsinline preload="auto" style="width: 100%; height: 100%; object-fit: cover" @loadeddata="primeVideoThumb" @mouseenter="($event.target as HTMLVideoElement).play()" @mouseleave="($event.target as HTMLVideoElement).pause()"></video>
-                  <img v-else :src="item.url" :alt="item.name" loading="lazy" style="width: 100%; height: 100%; object-fit: cover" />
+                  <div v-if="isImgBroken(item)" class="ka-broken-art-card" style="height: 100%; min-height: 0; cursor: default" @click.stop>
+                    <Icon icon="lucide:triangle-alert" width="17" height="17" />
+                    <strong>历史临时外链已过期</strong>
+                    <div class="ka-broken-card-actions">
+                      <button v-if="item.prompt" type="button" class="ka-btn sm" @click.stop="reuseArtworkRecipe(item)">
+                        <span>复用提示词</span>
+                      </button>
+                      <button type="button" class="ka-btn sm danger" @click.stop="deleteQuickReferenceAsset(item)">
+                        <span>移除</span>
+                      </button>
+                    </div>
+                  </div>
+                  <video v-else-if="item.media_type === 'video'" :src="item.url" muted loop playsinline preload="auto" style="width: 100%; height: 100%; object-fit: cover" @loadeddata="primeVideoThumb" @error="onBoardImgError(item)" @mouseenter="($event.target as HTMLVideoElement).play()" @mouseleave="($event.target as HTMLVideoElement).pause()"></video>
+                  <img v-else :src="item.thumb_url || item.url" :alt="item.name" loading="lazy" style="width: 100%; height: 100%; object-fit: cover" @load="onBoardImgLoad(item)" @error="onBoardImgError(item)" />
                 </div>
                 <div style="padding: 11px 13px; display: flex; align-items: center; justify-content: space-between; gap: 6px">
                   <span style="font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ item.name }}</span>
-                  <div v-if="item.media_type !== 'video'" style="display: flex; gap: 4px; flex-shrink: 0">
+                  <div v-if="item.media_type !== 'video' && !isImgBroken(item)" style="display: flex; gap: 4px; flex-shrink: 0">
                     <button
                       type="button"
                       class="ka-btn sm"
@@ -3302,6 +3350,7 @@
       :saving-connection="savingConnection"
       :synced-counts="syncedCounts"
       :storage-status="storageStatus"
+      :expired-count="totalExpiredAssetCount"
       :storage-draft-path="storageDraftPath"
       :storage-busy="storageBusy"
       :request-timeout="requestTimeout"
@@ -3332,6 +3381,13 @@
       @save-folder="saveStorageFolder"
       @persist-browser="persistBrowserStorage"
       @clear-browser="clearBrowserWorkspace"
+      @cleanup-expired="cleanupBrokenBoardImages"
+      @bind-local-dir="bindBrowserLocalDir"
+      @regrant-local-dir="regrantBrowserLocalDir"
+      @unbind-local-dir="unbindBrowserLocalDir"
+      @sync-local-dir="syncBrowserLocalDir"
+      @export-backup="exportWorkspaceBackup"
+      @import-backup="importWorkspaceBackup($event)"
       @update:request-timeout="setRequestTimeout($event)"
       @update:network-retries="setNetworkRetries($event)"
       @switch-agent-tab="onSwitchAgentSetupTab($event)"
@@ -3531,6 +3587,9 @@ type GalleryItem = {
   bytes: number
   created_at: string
   url: string
+  thumb_url?: string
+  has_local_blob?: boolean
+  expired_remote?: boolean
   remote_url?: string
   prompt?: string
   model?: string
@@ -3605,6 +3664,16 @@ const connectingBridge = ref(false)
 const updaterOpen = ref(false)
 const imageAdvancedOpen = ref(false)
 const videoAdvancedOpen = ref(false)
+function toggleAdvancedPanel(kind: 'image' | 'video', ev: MouseEvent) {
+  const targetRef = kind === 'image' ? imageAdvancedOpen : videoAdvancedOpen
+  targetRef.value = !targetRef.value
+  if (targetRef.value) {
+    const box = (ev.currentTarget as HTMLElement | null)?.closest('.ka-adv-box')
+    void nextTick(() => {
+      box?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    })
+  }
+}
 const videoRefPanelOpen = ref(false)
 const videoAudioPanelOpen = ref(false)
 let studioRuntime: StudioRuntime | null = null
@@ -4773,26 +4842,66 @@ function markImgLoaded(url?: string) {
 }
 function isImgBroken(img?: Record<string, any> | null): boolean {
   if (!img) return false
+  if (img.expired_remote) return true
   if (!String(img.url || '').trim()) return true
   return brokenAssetIds.has(String(img.id || img.url))
 }
 function onBoardImgLoad(img: Record<string, any>) {
   markImgLoaded(img.url)
+  if (img.thumb_url) markImgLoaded(img.thumb_url)
   brokenAssetIds.delete(String(img.id || img.url))
 }
 function onBoardImgError(img: Record<string, any>) {
   markImgLoaded(img.url)
+  if (img.thumb_url) markImgLoaded(img.thumb_url)
   if (img?.id || img?.url) brokenAssetIds.add(String(img.id || img.url))
+  if (runtimeMode.value === 'browser' && img?.id && !img.has_local_blob) {
+    img.expired_remote = true
+    void storageAction({ action: 'mark_expired', ids: [String(img.id)] })
+      .then((d) => {
+        if (d && typeof d === 'object') Object.assign(storageStatus, d)
+      })
+      .catch(() => {})
+  }
 }
 const brokenBoardImageIds = computed(() => (
   folderFeedImageAssets.value
     .filter((item) => isImgBroken(item) && item.id)
     .map((item) => String(item.id))
 ))
+const totalExpiredAssetCount = computed(() => {
+  const ids = new Set<string>(brokenBoardImageIds.value)
+  for (const it of [...boardAssets.value, ...galleryItems.value]) {
+    if (isImgBroken(it) && it.id) ids.add(String(it.id))
+  }
+  return Math.max(ids.size, Number(storageStatus.expired_count || 0))
+})
+const cleaningExpiredBusy = ref(false)
 async function cleanupBrokenBoardImages() {
-  const ids = [...brokenBoardImageIds.value]
-  if (!ids.length) return
+  if (cleaningExpiredBusy.value) return
+  const knownBrokenSet = new Set<string>(brokenBoardImageIds.value)
+  for (const it of [...boardAssets.value, ...galleryItems.value]) {
+    if (isImgBroken(it) && it.id) knownBrokenSet.add(String(it.id))
+  }
+  const ids = [...knownBrokenSet]
+  if (!ids.length && !(runtimeMode.value === 'browser' && Number(storageStatus.expired_count || 0) > 0)) return
+  cleaningExpiredBusy.value = true
   try {
+    if (runtimeMode.value === 'browser') {
+      const res = await storageAction({ action: 'cleanup_expired', extra_ids: ids })
+      Object.assign(storageStatus, res)
+      brokenAssetIds.clear()
+      await Promise.all([loadBoardAssets(), loadJobHistory(true)])
+      if (activeView.value === 'gallery') await resetGallery(1)
+      const cleaned = Number(res?.cleaned_count || ids.length || 0)
+      const rescued = Number(res?.rescued_count || 0)
+      if (rescued > 0) {
+        showToast('success', `已清理 ${cleaned} 条失效记录，并自动转存挽救 ${rescued} 件未过期作品至本地`)
+      } else {
+        showToast('success', `已全库清理 ${cleaned} 条过期失效记录`)
+      }
+      return
+    }
     await api('/api/gallery/action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -4804,6 +4913,8 @@ async function cleanupBrokenBoardImages() {
     showToast('success', `已清理 ${ids.length} 条过期失效记录`)
   } catch (error: any) {
     showToast('error', error?.message || '清理失败')
+  } finally {
+    cleaningExpiredBusy.value = false
   }
 }
 
@@ -6984,6 +7095,102 @@ async function clearBrowserWorkspace() {
     brokenAssetIds.clear()
     await Promise.all([resetGallery(1), loadBoardAssets(), loadJobHistory(true)])
     showToast('success', '已清空浏览器作品与创作记录')
+  } finally {
+    storageBusy.value = false
+  }
+}
+
+async function bindBrowserLocalDir() {
+  try {
+    storageBusy.value = true
+    const data = await storageAction({ action: 'bind_local_dir' })
+    Object.assign(storageStatus, data)
+    showToast('success', `已绑定本地自动保存目录：${data.local_mirror_name || '本地文件夹'}`)
+  } catch (error: any) {
+    if (error?.name !== 'AbortError') {
+      showToast('error', error?.message || '绑定本地目录失败')
+    }
+  } finally {
+    storageBusy.value = false
+  }
+}
+
+async function regrantBrowserLocalDir() {
+  try {
+    storageBusy.value = true
+    const data = await storageAction({ action: 'regrant_local_dir' })
+    Object.assign(storageStatus, data)
+    showToast('success', `已恢复本地目录写入权限：${data.local_mirror_name || '本地文件夹'}`)
+  } catch (error: any) {
+    if (error?.name !== 'AbortError') {
+      showToast('error', error?.message || '授权未通过')
+    }
+  } finally {
+    storageBusy.value = false
+  }
+}
+
+async function unbindBrowserLocalDir() {
+  try {
+    storageBusy.value = true
+    const data = await storageAction({ action: 'unbind_local_dir' })
+    Object.assign(storageStatus, data)
+    showToast('info', '已解除电脑本地自动落盘目录')
+  } catch (error: any) {
+    showToast('error', error?.message || '解除绑定失败')
+  } finally {
+    storageBusy.value = false
+  }
+}
+
+async function syncBrowserLocalDir() {
+  try {
+    storageBusy.value = true
+    const data = await storageAction({ action: 'sync_all_to_local_dir' })
+    Object.assign(storageStatus, data)
+    const synced = Number(data?.synced_count || 0)
+    const skipped = Number(data?.skipped_count || 0)
+    showToast('success', synced > 0 ? `已补存 ${synced} 件作品到本地目录（跳过已存在 ${skipped} 件）` : `本地目录已是最新（共 ${skipped} 件作品）`)
+  } catch (error: any) {
+    if (error?.name !== 'AbortError') {
+      showToast('error', error?.message || '同步到本地目录失败')
+    }
+  } finally {
+    storageBusy.value = false
+  }
+}
+
+async function exportWorkspaceBackup() {
+  try {
+    storageBusy.value = true
+    const rt = await getRuntime()
+    const blob = await rt.exportBackup()
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `klong-studio-backup-${stamp}.zip`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000)
+    showToast('success', '已生成作品全量备份 ZIP')
+  } catch (error: any) {
+    showToast('error', error?.message || '导出备份失败')
+  } finally {
+    storageBusy.value = false
+  }
+}
+
+async function importWorkspaceBackup(file: File) {
+  try {
+    storageBusy.value = true
+    const rt = await getRuntime()
+    const res = await rt.importBackup(file)
+    await Promise.all([loadStorage(), loadBoardAssets(), resetGallery(1)])
+    showToast('success', `恢复完成：新增导入 ${res.imported} 件作品${res.skipped ? `（跳过重复 ${res.skipped} 件）` : ''}`)
+  } catch (error: any) {
+    showToast('error', error?.message || '导入备份 ZIP 失败')
   } finally {
     storageBusy.value = false
   }
@@ -10203,8 +10410,15 @@ function pixelDimensions(item: GalleryItem) {
   return item.width && item.height ? `${item.width} × ${item.height}` : ''
 }
 function formatBytes(value: number) {
-  if (!value) return '0 B'
-  return value >= 1048576 ? `${(value / 1048576).toFixed(2)} MiB` : `${Math.round(value / 1024)} KiB`
+  if (!value || value <= 0) return '0 B'
+  const tib = 1024 ** 4
+  const gib = 1024 ** 3
+  const mib = 1024 ** 2
+  if (value >= tib) return `${(value / tib).toFixed(2)} TiB`
+  if (value >= gib) return `${(value / gib).toFixed(1)} GiB`
+  if (value >= mib) return `${(value / mib).toFixed(2)} MiB`
+  if (value >= 1024) return `${Math.round(value / 1024)} KiB`
+  return `${Math.round(value)} B`
 }
 
 async function copyPrompt(value = '') {
