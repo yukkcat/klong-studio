@@ -7990,7 +7990,7 @@ function normalizeModel() {
   if (!isGptImage26Model(form.model) && form.output_format === 'gif') {
     form.output_format = 'auto'
   }
-  if (!supportsSvgOutput(form.model) && form.output_format === 'svg') {
+  if ((!supportsSvgOutput(form.model) || inputImages.value.length > 0) && form.output_format === 'svg') {
     form.output_format = 'auto'
   }
   if (!isBanana3Family(form.model) && form.task) {
@@ -10530,6 +10530,14 @@ watch(galleryKeyword, () => {
   galleryFilterTimer = setTimeout(() => void resetGallery(1), 300)
 })
 watch(() => form.count, () => normalizeModel())
+watch(
+  () => inputImages.value.length,
+  (count) => {
+    if (count > 0 && form.output_format === 'svg') {
+      form.output_format = 'auto'
+    }
+  },
+)
 watch(
   () => Boolean(connectionOpen.value || updaterOpen.value || selectedImage.value || confirmation.value),
   (locked) => {
